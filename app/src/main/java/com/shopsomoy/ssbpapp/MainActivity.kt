@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,6 +54,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val ringtoneLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK && res.data != null) {
+            @Suppress("DEPRECATION")
+            val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            if (uri != null) {
+                val title = try {
+                    RingtoneManager.getRingtone(this, uri)?.getTitle(this) ?: "কাস্টম সাউন্ড"
+                } catch (_: Exception) { "কাস্টম সাউন্ড" }
+                val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putString("sound_mode", "custom")
+                    .putString("custom_sound_uri", uri.toString())
+                    .putString("custom_sound_title", title)
+                    .apply()
+                OrderPollWorker.playChimeDirect(this)
+                val safeTitle = JSONObject.quote(title)
+                webView.post {
+                    webView.evaluateJavascript("window.onNativeSoundPicked && window.onNativeSoundPicked('custom', $safeTitle);", null)
+                }
+            }
+        }
+    }
+
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         if (result.contents != null) {
             val safe = JSONObject.quote(result.contents)
@@ -70,7 +98,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.parseColor("#091d5c")
+        window.statusBarColor = Color.parseColor("#071647")
         OrderPollWorker.ensureChannel(this)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -162,13 +190,48 @@ class MainActivity : AppCompatActivity() {
         fun scanQr() {
             runOnUiThread {
                 val options = ScanOptions()
+                options.setCaptureActivity(PortraitCaptureActivity::class.java)
                 options.setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                 options.setPrompt("WP ড্যাশবোর্ডের QR কোডটি স্ক্যান করুন")
                 options.setCameraId(0)
                 options.setBeepEnabled(true)
-                options.setOrientationLocked(false)
+                options.setOrientationLocked(true)
                 qrLauncher.launch(options)
             }
+        }
+
+        @JavascriptInterface
+        fun pickCustomSound() {
+            runOnUiThread {
+                val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+                val existing = prefs.getString("custom_sound_uri", "") ?: ""
+                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "নোটিফিকেশন সাউন্ড বেছে নিন")
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                    if (existing.isNotEmpty()) {
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existing))
+                    }
+                }
+                ringtoneLauncher.launch(intent)
+            }
+        }
+
+        @JavascriptInterface
+        fun setSoundMode(mode: String) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString("sound_mode", mode).apply()
+            runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun getSoundInfo(): String {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val obj = JSONObject()
+            obj.put("mode", prefs.getString("sound_mode", "chime_1") ?: "chime_1")
+            obj.put("customTitle", prefs.getString("custom_sound_title", "") ?: "")
+            return obj.toString()
         }
 
         @JavascriptInterface
@@ -183,10 +246,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun setAlertsEnabled(enabled: Boolean) {
+        fun saveAlertPrefs(newOrder: Boolean, incomplete: Boolean, courier: Boolean) {
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("alerts_enabled", enabled).apply()
-            if (enabled) scheduleOrderPolling()
+            prefs.edit()
+                .putBoolean("alert_new_order", newOrder)
+                .putBoolean("alert_incomplete", incomplete)
+                .putBoolean("alert_courier", courier)
+                .apply()
+            if (newOrder || incomplete || courier) scheduleOrderPolling()
             else WorkManager.getInstance(this@MainActivity).cancelUniqueWork("ssbp_order_poll")
         }
 
@@ -198,37 +265,19 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun triggerOrderNotification(title: String, body: String) {
-            runOnUiThread {
-                OrderPollWorker.showOrderNotification(this@MainActivity, title, body)
-            }
+            runOnUiThread { OrderPollWorker.showOrderNotification(this@MainActivity, title, body) }
         }
 
         @JavascriptInterface
         fun playChime() {
-            runOnUiThread {
-                OrderPollWorker.playChimeDirect(this@MainActivity)
-            }
+            runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity) }
         }
 
         @JavascriptInterface
         fun setStatusBarColor(hex: String) {
             runOnUiThread {
-                try {
-                    window.statusBarColor = Color.parseColor(hex)
-                } catch (_: Exception) {}
+                try { window.statusBarColor = Color.parseColor(hex) } catch (_: Exception) {}
             }
-        }
-
-        @JavascriptInterface
-        fun saveAlertPrefs(newOrder: Boolean, incomplete: Boolean, courier: Boolean) {
-            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putBoolean("alert_new_order", newOrder)
-                .putBoolean("alert_incomplete", incomplete)
-                .putBoolean("alert_courier", courier)
-                .apply()
-            if (newOrder || incomplete || courier) scheduleOrderPolling()
-            else WorkManager.getInstance(this@MainActivity).cancelUniqueWork("ssbp_order_poll")
         }
 
         @JavascriptInterface

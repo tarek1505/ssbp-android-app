@@ -44,6 +44,34 @@
     ajaxProdQuery: '',
     formFraudRes: null,
     uploadImgBase64: '',
+    soundMode: 'chime_1',
+    customSoundTitle: '',
+  };
+
+  // Load saved sound choice from Native layer
+  try {
+    if (window.SSBPNative && window.SSBPNative.getSoundInfo) {
+      const si = JSON.parse(window.SSBPNative.getSoundInfo());
+      state.soundMode = si.mode || 'chime_1';
+      state.customSoundTitle = si.customTitle || '';
+    }
+  } catch (_) {}
+
+  // Auto-scroll focused input above Android soft keyboard
+  document.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) {
+      setTimeout(() => {
+        try { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      }, 280);
+    }
+  });
+
+  window.onNativeSoundPicked = function (mode, title) {
+    state.soundMode = mode || 'custom';
+    state.customSoundTitle = title || 'কাস্টম সাউন্ড';
+    toast(`কাস্টম সাউন্ড সেট হয়েছে: ${state.customSoundTitle} ✓`);
+    if (state.modal === 'notif_center') render();
   };
 
   let pollTimer = null;
@@ -318,6 +346,14 @@
       render();
       refreshOrdersBackground();
       startMultiAlertPolling();
+      // Pre-warm adjacent tabs & tools silently for 0ms instant switching
+      setTimeout(() => {
+        ['in_courier', 'incomplete', 'all'].forEach(t => {
+          api(`/orders?tab=${t}`).then(d => { state.cache.orders[`${t}||`] = d; saveCache(); }).catch(() => {});
+        });
+        api('/low-stock').then(d => { state.cache.lowStock = d; saveCache(); }).catch(() => {});
+        api('/products').then(r => { state.cache.products = r.products || []; saveCache(); }).catch(() => {});
+      }, 600);
       api('/categories').then(r => { state.cache.categories = r.categories || []; saveCache(); }).catch(() => {});
       if (state.boot.user.can_profit) refreshProfitBackground();
     } catch (e) {
@@ -340,9 +376,18 @@
       state.cache.orders[key] = data;
       saveCache();
       if (prevStr !== nextStr && !state.detailOrder && !state.modal && (state.nav === 'orders' || state.nav === 'courier')) {
-        const y = window.scrollY;
-        render();
-        window.scrollTo(0, y);
+        // Surgical DOM update — zero flicker, zero animation replay, zero scroll jump!
+        const listSlot = document.getElementById('orders-list-slot');
+        const heroSlot = document.getElementById('hero-summary-slot');
+        if (listSlot && heroSlot) {
+          heroSlot.innerHTML = renderHeroSummaryInner(data.today_stats || {}, state.nav === 'courier');
+          listSlot.innerHTML = renderOrdersListInner(data);
+          bindOrderCardEvents();
+        } else {
+          const y = window.scrollY;
+          render();
+          window.scrollTo(0, y);
+        }
       }
     } catch (_) {}
   }
@@ -429,10 +474,34 @@
       </div>`;
   }
 
+  function renderHeroSummaryInner(st, isCourierNav) {
+    return `${renderDonut(st)}
+      <div class="summary-stats">
+        <div class="summary-title">${isCourierNav ? 'কুরিয়ারে পার্সেল' : 'আজকের অর্ডার'}</div>
+        <div class="summary-amount">${fmtTk(st.total_amount || 0)}</div>
+        <div class="summary-dots">
+          <div class="dot-row"><span class="dot dot-orange"></span>${st.pending_send || 0} টা পাঠাতে বাকি</div>
+          <div class="dot-row"><span class="dot dot-purple"></span>${st.in_courier || 0} টা কুরিয়ারে</div>
+          <div class="dot-row"><span class="dot dot-green"></span>${st.delivered || 0} টা ডেলিভারি</div>
+        </div>
+      </div>`;
+  }
+
+  function renderOrdersListInner(d) {
+    return `${d.orders && d.orders.length > 0 ? d.orders.map(renderOrderCard).join('') : `<div class="empty-state">এই ফিল্টারে কোনো অর্ডার নেই।</div>`}
+      ${d.old_orders && d.old_orders.length > 0 ? `
+        <div class="old-orders-banner" id="btn-toggle-old">
+          <span>🕒 <strong>${d.old_orders.length}টা পুরনো অর্ডার</strong> ${d.old_days} দিনের বেশি পড়ে আছে</span>
+          <strong>${state.showOldOrders ? 'লুকান ▲' : 'দেখুন ▼'}</strong>
+        </div>
+        ${state.showOldOrders ? `<div style="margin-top:10px;">${d.old_orders.map(renderOrderCard).join('')}</div>` : ''}` : ''}`;
+  }
+
   function renderOrdersView() {
     const b = state.boot;
     const d = state.cache.orders[currentOrdersKey()] || { counts: {}, today_stats: {}, orders: [], old_orders: [], old_days: 14 };
     const st = d.today_stats || {}, c = d.counts || {}, isCourierNav = state.nav === 'courier';
+    const todayProfit = state.cache.profit && state.cache.profit.today ? state.cache.profit.today.final_profit : null;
 
     return `
       <div class="hero-header">
@@ -447,18 +516,15 @@
           </div>
         </div>
         ${state.searchOpen ? `<div class="header-search-wrap"><input class="header-search-input" id="input-order-search" type="search" placeholder="অর্ডার #, নাম বা ফোন নম্বর..." value="${esc(state.searchQuery)}"><button class="icon-circle-btn" id="btn-do-search">→</button></div>` : ''}
-        <div class="hero-summary">
-          ${renderDonut(st)}
-          <div class="summary-stats">
-            <div class="summary-title">${isCourierNav ? 'কুরিয়ারে পার্সেল' : 'আজকের অর্ডার'}</div>
-            <div class="summary-amount">${fmtTk(st.total_amount || 0)}</div>
-            <div class="summary-dots">
-              <div class="dot-row"><span class="dot dot-orange"></span>${st.pending_send || 0} টা পাঠাতে বাকি</div>
-              <div class="dot-row"><span class="dot dot-purple"></span>${st.in_courier || 0} টা কুরিয়ারে</div>
-              <div class="dot-row"><span class="dot dot-green"></span>${st.delivered || 0} টা ডেলিভারি</div>
-            </div>
-          </div>
-        </div>
+        <div class="hero-summary" id="hero-summary-slot">${renderHeroSummaryInner(st, isCourierNav)}</div>
+        ${!isCourierNav ? `
+          <div class="hero-widgets">
+            ${b.user.can_profit
+              ? `<button class="hw-pill" id="hw-profit"><div class="hw-lbl">💰 আজকের লাভ</div><div class="hw-val">${todayProfit !== null ? fmtTk(todayProfit) : 'দেখুন →'}</div></button>`
+              : `<button class="hw-pill" id="hw-products"><div class="hw-lbl">📦 পণ্য</div><div class="hw-val">ম্যানেজার</div></button>`}
+            <button class="hw-pill" id="hw-incomplete"><div class="hw-lbl">💬 অসম্পূর্ণ</div><div class="hw-val">${c.incomplete || 0} টি লিড</div></button>
+            <button class="hw-pill" id="hw-fraud"><div class="hw-lbl">🛡️ ফ্রড চেক</div><div class="hw-val">দ্রুত চেক</div></button>
+          </div>` : ''}
       </div>
 
       ${!isCourierNav ? `
@@ -473,15 +539,7 @@
           ${(b.statuses || []).map(s => `<button class="st-chip ${state.statusFilter === s.slug ? 'active' : ''}" data-stfilter="${esc(s.slug)}">${esc(s.label)}</button>`).join('')}
         </div>` : '<div style="height:10px;"></div>'}
 
-      <div class="page-body">
-        ${d.orders && d.orders.length > 0 ? d.orders.map(renderOrderCard).join('') : `<div class="empty-state">এই ফিল্টারে কোনো অর্ডার নেই।</div>`}
-        ${d.old_orders && d.old_orders.length > 0 ? `
-          <div class="old-orders-banner" id="btn-toggle-old">
-            <span>🕒 <strong>${d.old_orders.length}টা পুরনো অর্ডার</strong> ${d.old_days} দিনের বেশি পড়ে আছে</span>
-            <strong>${state.showOldOrders ? 'লুকান ▲' : 'দেখুন ▼'}</strong>
-          </div>
-          ${state.showOldOrders ? `<div style="margin-top:10px;">${d.old_orders.map(renderOrderCard).join('')}</div>` : ''}` : ''}
-      </div>
+      <div class="page-body" id="orders-list-slot">${renderOrdersListInner(d)}</div>
       ${b.user.can_edit ? `<button class="fab-btn" id="btn-new-order">＋ নতুন অর্ডার</button>` : ''}`;
   }
 
@@ -517,7 +575,7 @@
         </div>`;
     }
 
-    return `
+    return `<div class="detail-view-anim">
       <div class="detail-header">
         <div class="detail-topbar">
           <div class="detail-title-wrap"><button class="icon-circle-btn" id="btn-back-orders">‹</button><div class="detail-id">অর্ডার #${o.id}</div></div>
@@ -594,7 +652,7 @@
           ${o.status === 'incomplete'
             ? `<button class="btn-primary-full" id="btn-detail-convert">আসল অর্ডারে রূপান্তর — ${fmtTk(o.total)}</button>`
             : (!o.has_courier ? `<button class="btn-primary-full" data-open-courier-pick="${o.id}">🚚 কুরিয়ারে পাঠান — ${fmtTk(o.total)}</button>` : `<button class="btn-primary-full" id="btn-open-edit">✏️ অর্ডার এডিট করুন</button>`)}
-        </div>` : ''}`;
+        </div>` : ''}</div>`;
   }
 
   function renderProfitView() {
@@ -707,13 +765,16 @@
         <div class="tools-grid">
           ${u.can_edit ? `<div class="tool-tile" data-tsub="upload_product"><div class="tool-ico" style="background:rgba(16,185,129,0.15);">➕</div><div class="tool-name">নতুন পণ্য আপলোড</div><div class="tool-desc">ছবি, দাম ও স্টকসহ</div></div>` : ''}
           <div class="tool-tile" data-tsub="products"><div class="tool-ico" style="background:rgba(37,99,235,0.15);">📦</div><div class="tool-name">পণ্য ম্যানেজার</div><div class="tool-desc">দাম, স্টক ও চালু/বন্ধ</div></div>
+          <div class="tool-tile" id="tool-incomplete"><div class="tool-ico" style="background:rgba(14,165,233,0.15);">💬</div><div class="tool-name">অসম্পূর্ণ অর্ডার</div><div class="tool-desc">কল, WhatsApp ও রূপান্তর</div></div>
           <div class="tool-tile" data-tsub="low_stock"><div class="tool-ico" style="background:rgba(245,158,11,0.15);">⚠️</div><div class="tool-name">লো স্টক অ্যালার্ট</div><div class="tool-desc">কম ও শেষ হওয়া স্টক</div></div>
-          <div class="tool-tile" data-tsub="fraud"><div class="tool-ico" style="background:rgba(99,102,241,0.15);">🛡️</div><div class="tool-name">ফ্রড চেকার</div><div class="tool-desc">নম্বর দিয়ে রেকর্ড চেক</div></div>
+          <div class="tool-tile" data-tsub="fraud"><div class="tool-ico" style="background:rgba(99,102,241,0.15);">🛡️</div><div class="tool-name">ফ্রড চেকার</div><div class="tool-desc">Steadfast + BD Courier</div></div>
           <div class="tool-tile" data-tsub="blocked"><div class="tool-ico" style="background:rgba(239,68,68,0.15);">🚫</div><div class="tool-name">ব্লকড কাস্টমার</div><div class="tool-desc">নম্বর ব্লক ও আনব্লক</div></div>
+          ${u.can_profit ? `<div class="tool-tile" id="tool-ad-spend"><div class="tool-ico" style="background:rgba(168,85,247,0.15);">📢</div><div class="tool-name">আজকের অ্যাড খরচ</div><div class="tool-desc">দ্রুত অ্যাড খরচ এন্ট্রি</div></div>` : ''}
+          <div class="tool-tile" id="btn-open-notifs-2"><div class="tool-ico" style="background:rgba(236,72,153,0.15);">🔔</div><div class="tool-name">সাউন্ড ও অ্যালার্ট</div><div class="tool-desc">কাস্টম সাউন্ড ও সেটিংস</div></div>
           <div class="tool-tile" id="btn-toggle-theme-2"><div class="tool-ico" style="background:rgba(249,115,22,0.15);">${state.theme === 'dark' ? '☀️' : '🌙'}</div><div class="tool-name">${state.theme === 'dark' ? 'লাইট থিম' : 'ডার্ক থিম'}</div><div class="tool-desc">১ ট্যাপে থিম বদলান</div></div>
+          <div class="tool-tile" id="tool-sync-cache"><div class="tool-ico" style="background:rgba(20,184,166,0.15);">↻</div><div class="tool-name">ডেটা সিঙ্ক</div><div class="tool-desc">সব ক্যাশ রিফ্রেশ করুন</div></div>
         </div>
         <div class="card" style="margin:0;padding:6px 14px;">
-          <div class="line-row" style="cursor:pointer;" id="btn-open-notifs-2"><span>🔔 নোটিফিকেশন ও সাউন্ড সেটিংস</span><span>›</span></div>
           <div class="line-row" style="cursor:pointer;color:#ef4444;" id="btn-logout-app"><span>🚪 ডিসকানেক্ট / লগআউট</span><span>›</span></div>
         </div>
       </div>`;
@@ -733,8 +794,18 @@
 
     if (state.modal === 'notif_center') {
       const ap = state.alertPrefs;
+      const sm = state.soundMode || 'chime_1';
       return `<div class="sheet-backdrop"><div class="sheet-box">
-        <div class="sheet-head"><div class="sheet-title">🔔 নোটিফিকেশন ও অ্যালার্ট</div><button class="sheet-close" id="btn-close-modal">✕</button></div>
+        <div class="sheet-head"><div class="sheet-title">🔔 নোটিফিকেশন ও সাউন্ড</div><button class="sheet-close" id="btn-close-modal">✕</button></div>
+
+        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px;">🔊 নোটিফিকেশন সাউন্ড বেছে নিন</div>
+        <div class="sound-grid">
+          <button class="sound-btn ${sm === 'chime_1' ? 'active' : ''}" data-sound-mode="chime_1">💰 ক্যাশ সাউন্ড ১ (ডিফল্ট)</button>
+          <button class="sound-btn ${sm === 'chime_2' ? 'active' : ''}" data-sound-mode="chime_2">💰 ক্যাশ সাউন্ড ২</button>
+          <button class="sound-btn ${sm === 'chime_3' ? 'active' : ''}" data-sound-mode="chime_3">💰 ক্যাশ সাউন্ড ৩</button>
+          <button class="sound-btn ${sm === 'custom' ? 'active' : ''}" id="btn-pick-device-sound">📱 ${sm === 'custom' && state.customSoundTitle ? esc(state.customSoundTitle) : 'ফোন থেকে বেছে নিন'}</button>
+        </div>
+
         <div style="background:var(--card-soft);border-radius:14px;padding:10px 12px;margin-bottom:14px;border:1px solid var(--border);">
           <div class="line-row" style="padding:6px 0;"><span>🛒 নতুন অর্ডার এলে</span><button class="btn-send-sm ${ap.newOrder ? 'green' : 'soft'}" data-apref="newOrder">${ap.newOrder ? 'চালু' : 'বন্ধ'}</button></div>
           <div class="line-row" style="padding:6px 0;"><span>🚚 কুরিয়ার ডেলিভারি/রিটার্ন</span><button class="btn-send-sm ${ap.courier ? 'green' : 'soft'}" data-apref="courier">${ap.courier ? 'চালু' : 'বন্ধ'}</button></div>
@@ -867,8 +938,55 @@
     });
   }
 
+  function bindOrderCardEvents() {
+    const g = id => document.getElementById(id);
+    if (g('btn-toggle-old')) g('btn-toggle-old').onclick = () => { state.showOldOrders = !state.showOldOrders; render(); };
+    ROOT.querySelectorAll('[data-open-order]').forEach(c => c.onclick = e => { if (!e.target.closest('button')) openOrderDetail(c.dataset.openOrder); });
+    ROOT.querySelectorAll('[data-pick-status]').forEach(b => b.onclick = e => { e.stopPropagation(); state.targetOrderId = b.dataset.pickStatus; state.modal = 'status_picker'; render(); });
+    ROOT.querySelectorAll('[data-open-courier-pick]').forEach(b => b.onclick = e => { e.stopPropagation(); state.targetOrderId = b.dataset.openCourierPick; state.modal = 'courier_picker'; render(); });
+    ROOT.querySelectorAll('[data-open-track]').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const url = b.dataset.openTrack;
+      if (!url) return toast('ট্র্যাকিং লিংক পাওয়া যায়নি');
+      if (window.SSBPNative && window.SSBPNative.openExternal) window.SSBPNative.openExternal(url);
+      else window.open(url, '_blank');
+    });
+    ROOT.querySelectorAll('[data-convert]').forEach(b => b.onclick = async e => { e.stopPropagation(); try { await api(`/orders/${b.dataset.convert}/convert`, { method: 'POST' }); toast('আসল অর্ডারে রূপান্তর হয়েছে ✓'); refreshOrdersBackground(); } catch (err) { toast(err.message); } });
+  }
+
   function bindEvents() {
     const g = id => document.getElementById(id);
+
+    // Hero Quick Widgets
+    if (g('hw-profit')) g('hw-profit').onclick = () => { state.nav = 'profit'; render(); refreshProfitBackground(); };
+    if (g('hw-products')) g('hw-products').onclick = () => { state.nav = 'tools'; state.toolSub = 'products'; render(); refreshProductsBackground(); };
+    if (g('hw-incomplete')) g('hw-incomplete').onclick = () => { state.nav = 'orders'; state.orderTab = 'incomplete'; state.statusFilter = ''; render(); refreshOrdersBackground(); };
+    if (g('hw-fraud')) g('hw-fraud').onclick = () => { state.nav = 'tools'; state.toolSub = 'fraud'; render(); };
+
+    // Extra Tools Shortcuts
+    if (g('tool-incomplete')) g('tool-incomplete').onclick = () => { state.nav = 'orders'; state.orderTab = 'incomplete'; state.statusFilter = ''; render(); refreshOrdersBackground(); };
+    if (g('tool-ad-spend')) g('tool-ad-spend').onclick = () => { state.nav = 'profit'; render(); refreshProfitBackground(); };
+    if (g('tool-sync-cache')) g('tool-sync-cache').onclick = () => {
+      toast('সব ডেটা সিঙ্ক হচ্ছে...');
+      refreshOrdersBackground();
+      if (state.boot && state.boot.user.can_profit) refreshProfitBackground();
+      refreshLowStockBackground();
+      refreshProductsBackground();
+    };
+
+    // Sound Mode Picker & Device Custom Sound Picker
+    ROOT.querySelectorAll('[data-sound-mode]').forEach(b => b.onclick = () => {
+      state.soundMode = b.dataset.soundMode;
+      if (window.SSBPNative && window.SSBPNative.setSoundMode) window.SSBPNative.setSoundMode(state.soundMode);
+      toast('সাউন্ড পরিবর্তন হয়েছে ✓');
+      render();
+    });
+    if (g('btn-pick-device-sound')) g('btn-pick-device-sound').onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.pickCustomSound) window.SSBPNative.pickCustomSound();
+      else toast('কাস্টম সাউন্ড পিকার Android অ্যাপে কাজ করে।');
+    };
+
+    bindOrderCardEvents();
 
     ROOT.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
       state.nav = b.dataset.nav; state.detailOrder = null; state.toolSub = 'grid';

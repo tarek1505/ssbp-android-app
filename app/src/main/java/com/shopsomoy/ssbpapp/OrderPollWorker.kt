@@ -95,10 +95,21 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
 
     companion object {
         const val PREFS_NAME = "ssbp_app_prefs_v3"
-        const val CHANNEL_ID = "ssbp_alerts_v3_chime"
+        const val CHANNEL_ID = "ssbp_alerts_v4_cash"
 
-        private fun chimeUri(ctx: Context): Uri {
-            return Uri.parse("android.resource://${ctx.packageName}/${R.raw.order_chime}")
+        fun selectedSoundUri(ctx: Context): Uri {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val mode = prefs.getString("sound_mode", "chime_1") ?: "chime_1"
+            if (mode == "custom") {
+                val uriStr = prefs.getString("custom_sound_uri", "") ?: ""
+                if (uriStr.isNotEmpty()) return Uri.parse(uriStr)
+            }
+            val resId = when (mode) {
+                "chime_2" -> R.raw.chime_cash_2
+                "chime_3" -> R.raw.chime_cash_3
+                else      -> R.raw.chime_cash_1
+            }
+            return Uri.parse("android.resource://${ctx.packageName}/$resId")
         }
 
         fun ensureChannel(ctx: Context) {
@@ -109,11 +120,12 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                         .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
-                    val ch = NotificationChannel(CHANNEL_ID, "SS Business Pro অ্যালার্ট", NotificationManager.IMPORTANCE_HIGH).apply {
-                        description = "নতুন অর্ডার, কুরিয়ার ও স্টক নোটিফিকেশন (সাউন্ডসহ)"
+                    val defaultUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.chime_cash_1}")
+                    val ch = NotificationChannel(CHANNEL_ID, "SS Business Pro ক্যাশ অ্যালার্ট", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "নতুন অর্ডার ও কুরিয়ার নোটিফিকেশন (সাউন্ডসহ)"
                         enableVibration(true)
-                        vibrationPattern = longArrayOf(0, 280, 120, 280)
-                        setSound(chimeUri(ctx), attrs)
+                        vibrationPattern = longArrayOf(0, 260, 110, 260)
+                        setSound(defaultUri, attrs)
                     }
                     nm.createNotificationChannel(ch)
                 }
@@ -129,20 +141,26 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
-                mp.setDataSource(ctx, chimeUri(ctx))
+                mp.setDataSource(ctx, selectedSoundUri(ctx))
                 mp.setOnPreparedListener { it.start() }
                 mp.setOnCompletionListener { it.release() }
                 mp.prepareAsync()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                try {
+                    val fallback = MediaPlayer.create(ctx, R.raw.chime_cash_1)
+                    fallback?.setOnCompletionListener { it.release() }
+                    fallback?.start()
+                } catch (_: Exception) {}
+            }
 
             try {
                 @Suppress("DEPRECATION")
                 val vib = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 220, 100, 220), -1))
+                    vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 90, 200), -1))
                 } else {
                     @Suppress("DEPRECATION")
-                    vib?.vibrate(300)
+                    vib?.vibrate(250)
                 }
             } catch (_: Exception) {}
         }
@@ -166,8 +184,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setSound(chimeUri(ctx))
-                .setVibrate(longArrayOf(0, 280, 120, 280))
+                .setSound(selectedSoundUri(ctx))
+                .setVibrate(longArrayOf(0, 260, 110, 260))
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build()

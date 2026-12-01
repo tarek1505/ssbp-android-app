@@ -438,3 +438,67 @@ body[data-theme="dark"] .big-track-num { color: #34d399; }
   .summary-amount { font-size: 20px; }
   .oc-controls { grid-template-columns: 1fr 1.15fr; gap: 6px; }
 }
+
+/* v3.5 Natural Hero Background, Quick Widgets, Soft Spring Animations & Keyboard Safety */
+.hero-header {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(56, 189, 248, 0.28) 0%, transparent 48%),
+    radial-gradient(circle at 88% 82%, rgba(99, 102, 241, 0.34) 0%, transparent 52%),
+    linear-gradient(152deg, #06143d 0%, #0f2d80 48%, #1d4ed8 100%);
+}
+body[data-theme="dark"] .hero-header {
+  background:
+    radial-gradient(circle at 15% 20%, rgba(59, 130, 246, 0.22) 0%, transparent 50%),
+    radial-gradient(circle at 85% 85%, rgba(16, 185, 129, 0.16) 0%, transparent 50%),
+    linear-gradient(152deg, #020617 0%, #0f172a 55%, #1e293b 100%);
+}
+.hero-header::before {
+  content: '';
+  position: absolute; left: -35px; bottom: -45px;
+  width: 140px; height: 140px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06); pointer-events: none;
+}
+
+/* Important Quick Widget Strip inside Hero */
+.hero-widgets {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px;
+  margin-top: 14px; position: relative; z-index: 2;
+}
+.hw-pill {
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 13px; padding: 7px 8px;
+  color: #fff; text-align: left; cursor: pointer;
+  backdrop-filter: blur(8px); font-family: inherit;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s;
+}
+.hw-pill:active { transform: scale(0.95); background: rgba(255,255,255,0.22); }
+.hw-lbl { font-size: 10.5px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hw-val { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Soft Butter Animations */
+@keyframes backdropIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheetUp { from { opacity: 0.4; transform: translate3d(0, 44px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes detailIn { from { opacity: 0.6; transform: translate3d(18px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+
+.sheet-backdrop { animation: backdropIn 0.18s ease-out; }
+.sheet-box { animation: sheetUp 0.24s cubic-bezier(0.22, 1, 0.36, 1); padding-bottom: 120px; }
+.detail-view-anim { animation: detailIn 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+
+.tool-tile, .btn-send-sm, .btn-primary-full, .ctrl-status-btn, .ctrl-courier-btn, .ctrl-track-box, .quick-action-card, .filter-tab, .st-chip {
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, background 0.16s ease;
+}
+.tool-tile:active, .btn-send-sm:active, .btn-primary-full:active, .ctrl-status-btn:active, .ctrl-courier-btn:active, .ctrl-track-box:active, .quick-action-card:active {
+  transform: scale(0.96);
+}
+
+/* Sound Picker Grid */
+.sound-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.sound-btn {
+  border: 1.5px solid var(--border); background: var(--card); color: var(--text);
+  border-radius: 11px; padding: 9px 10px; font-family: inherit; font-size: 12.5px;
+  font-weight: 600; cursor: pointer; text-align: left;
+  transition: transform 0.12s, border-color 0.15s;
+}
+.sound-btn.active { border-color: var(--accent); background: rgba(37, 99, 235, 0.1); color: var(--accent); }
+.sound-btn:active { transform: scale(0.96); }
