@@ -1,15 +1,19 @@
 package com.shopsomoy.ssbpapp
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -17,15 +21,37 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val fileChooserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb == null) return@registerForActivityResult
+        if (res.resultCode == RESULT_OK && res.data?.data != null) {
+            cb.onReceiveValue(arrayOf(res.data!!.data!!))
+        } else {
+            cb.onReceiveValue(null)
+        }
+    }
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         if (result.contents != null) {
@@ -45,6 +71,13 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         window.statusBarColor = Color.parseColor("#091d5c")
+        OrderPollWorker.ensureChannel(this)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
 
         webView = WebView(this)
         setContentView(webView)
@@ -61,8 +94,26 @@ class MainActivity : AppCompatActivity() {
         ws.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
+        ws.cacheMode = WebSettings.LOAD_DEFAULT
 
         webView.addJavascriptInterface(NativeBridge(), "SSBPNative")
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                }
+                fileChooserLauncher.launch(Intent.createChooser(intent, "পণ্যের ছবি বাছাই করুন"))
+                return true
+            }
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -72,17 +123,12 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
                 if (url.startsWith("tel:") || url.startsWith("https://wa.me/") || url.startsWith("mailto:") || url.startsWith("whatsapp:")) {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (_: Exception) {
-                        Toast.makeText(this@MainActivity, "অ্যাপটি ফোনে ইনস্টল নেই", Toast.LENGTH_SHORT).show()
-                    }
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    catch (_: Exception) { Toast.makeText(this@MainActivity, "অ্যাপটি ফোনে ইনস্টল নেই", Toast.LENGTH_SHORT).show() }
                     return true
                 }
                 if (!url.startsWith("https://appassets.androidplatform.net/")) {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (_: Exception) {}
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
                     return true
                 }
                 return false
@@ -91,9 +137,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                webView.evaluateJavascript(
-                    "(function(){ return window.onNativeBack ? window.onNativeBack() : false; })();"
-                ) { res ->
+                webView.evaluateJavascript("(function(){ return window.onNativeBack ? window.onNativeBack() : false; })();") { res ->
                     if (res != "true") {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -103,6 +147,14 @@ class MainActivity : AppCompatActivity() {
         })
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+    }
+
+    private fun scheduleOrderPolling() {
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val req = PeriodicWorkRequestBuilder<OrderPollWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork("ssbp_order_poll", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
     inner class NativeBridge {
@@ -120,13 +172,42 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveAuthForAlerts(siteUrl: String, token: String, latestId: Int) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("site_url", siteUrl)
+                .putString("token", token)
+                .putInt("last_order_id", latestId)
+                .apply()
+            scheduleOrderPolling()
+        }
+
+        @JavascriptInterface
+        fun setAlertsEnabled(enabled: Boolean) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("alerts_enabled", enabled).apply()
+            if (enabled) scheduleOrderPolling()
+            else WorkManager.getInstance(this@MainActivity).cancelUniqueWork("ssbp_order_poll")
+        }
+
+        @JavascriptInterface
+        fun clearAuthForAlerts() {
+            getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+            WorkManager.getInstance(this@MainActivity).cancelUniqueWork("ssbp_order_poll")
+        }
+
+        @JavascriptInterface
+        fun triggerOrderNotification(title: String, body: String) {
+            runOnUiThread {
+                OrderPollWorker.showOrderNotification(this@MainActivity, title, body)
+            }
+        }
+
+        @JavascriptInterface
         fun openExternal(url: String) {
             runOnUiThread {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (_: Exception) {
-                    Toast.makeText(this@MainActivity, "লিংক ওপেন করা যায়নি", Toast.LENGTH_SHORT).show()
-                }
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                catch (_: Exception) { Toast.makeText(this@MainActivity, "লিংক ওপেন করা যায়নি", Toast.LENGTH_SHORT).show() }
             }
         }
 
