@@ -18,16 +18,31 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Prepare Release Keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
+          else
+            keytool -genkey -v -keystore release.jks -alias ssbpkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass ssbp2026pass -keypass ssbp2026pass \
+              -dname "CN=SS Business Pro, OU=ShopSomoy, O=ShopSomoy, L=Dhaka, S=Dhaka, C=BD"
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Signed Release APK
+        env:
+          SSBP_KEYSTORE_PATH: ${{ github.workspace }}/release.jks
+          SSBP_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ssbp2026pass' }}
+          SSBP_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'ssbpkey' }}
+          SSBP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'ssbp2026pass' }}
+        run: gradle assembleRelease
 
-      - name: Upload APK Artifact
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SS-Business-Pro-Android-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SS-Business-Pro-v2.0-APK
+          path: app/build/outputs/apk/release/app-release.apk
