@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -21,81 +22,88 @@ import java.net.URL
 class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
 
     override fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val siteUrl = prefs.getString("site_url", "") ?: ""
-        val token   = prefs.getString("token", "") ?: ""
-        if (siteUrl.isEmpty() || token.isEmpty()) return Result.success()
-
-        val onOrder   = prefs.getBoolean("alert_new_order", true)
-        val onInc     = prefs.getBoolean("alert_incomplete", true)
-        val onCourier = prefs.getBoolean("alert_courier", true)
-        val lastOid   = prefs.getInt("last_order_id", 0)
-        val lastIncId = prefs.getInt("last_inc_id", 0)
-
-        try {
-            val url = URL("$siteUrl/wp-json/ssbp-app/v1/alerts/poll")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 12000
-            conn.readTimeout = 12000
-            conn.setRequestProperty("X-SSBP-Token", token)
-            conn.setRequestProperty("Authorization", "Bearer $token")
-
-            if (conn.responseCode == 200) {
-                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                val lo = json.optJSONObject("latest_order")
-                if (lo != null) {
-                    val oid = lo.optInt("id", 0)
-                    if (onOrder && lastOid > 0 && oid > lastOid) {
-                        showOrderNotification(
-                            applicationContext,
-                            "🎉 নতুন অর্ডার #$oid",
-                            "${lo.optString("customer", "কাস্টমার")} — ৳${lo.optInt("total", 0)}"
-                        )
-                    }
-                    if (oid > 0) prefs.edit().putInt("last_order_id", oid).apply()
-                }
-                val li = json.optJSONObject("latest_incomplete")
-                if (li != null) {
-                    val iid = li.optInt("id", 0)
-                    if (onInc && lastIncId > 0 && iid > lastIncId) {
-                        showOrderNotification(
-                            applicationContext,
-                            "💬 নতুন অসম্পূর্ণ অর্ডার #$iid",
-                            "${li.optString("customer", "কাস্টমার")} (${li.optString("phone", "")})"
-                        )
-                    }
-                    if (iid > 0) prefs.edit().putInt("last_inc_id", iid).apply()
-                }
-                if (onCourier) {
-                    val evs = json.optJSONArray("courier_events")
-                    val seen = prefs.getString("seen_courier_keys", "") ?: ""
-                    if (evs != null && evs.length() > 0) {
-                        val first = evs.getJSONObject(0)
-                        val key = first.optString("key", "")
-                        if (key.isNotEmpty() && !seen.contains(key)) {
-                            if (seen.isNotEmpty()) {
-                                showOrderNotification(
-                                    applicationContext,
-                                    "🚚 কুরিয়ার আপডেট #${first.optInt("id")}",
-                                    "${first.optString("customer")} — ${first.optString("status")}"
-                                )
-                            }
-                            prefs.edit().putString("seen_courier_keys", "$seen|$key".takeLast(400)).apply()
-                        }
-                    }
-                }
-            }
-            conn.disconnect()
-        } catch (_: Exception) {
-            return Result.retry()
-        }
-        return Result.success()
+        return if (pollOnce(applicationContext)) Result.success() else Result.retry()
     }
 
     companion object {
         const val PREFS_NAME = "ssbp_app_prefs_v3"
-        const val CHANNEL_ID = "ssbp_alerts_v4_cash"
+        const val CHANNEL_ID = "ssbp_alerts_v5_realtime"
+
+        @Volatile
+        private var activePlayer: MediaPlayer? = null
+
+        fun pollOnce(ctx: Context): Boolean {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val siteUrl = prefs.getString("site_url", "") ?: ""
+            val token   = prefs.getString("token", "") ?: ""
+            if (siteUrl.isEmpty() || token.isEmpty()) return true
+
+            val onOrder   = prefs.getBoolean("alert_new_order", true)
+            val onInc     = prefs.getBoolean("alert_incomplete", true)
+            val onCourier = prefs.getBoolean("alert_courier", true)
+            val lastOid   = prefs.getInt("last_order_id", 0)
+            val lastIncId = prefs.getInt("last_inc_id", 0)
+
+            try {
+                val url = URL("$siteUrl/wp-json/ssbp-app/v1/alerts/poll")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("X-SSBP-Token", token)
+                conn.setRequestProperty("Authorization", "Bearer $token")
+
+                if (conn.responseCode == 200) {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val lo = json.optJSONObject("latest_order")
+                    if (lo != null) {
+                        val oid = lo.optInt("id", 0)
+                        if (onOrder && lastOid > 0 && oid > lastOid) {
+                            showOrderNotification(
+                                ctx,
+                                "🎉 নতুন অর্ডার #$oid",
+                                "${lo.optString("customer", "কাস্টমার")} — ৳${lo.optInt("total", 0)}"
+                            )
+                        }
+                        if (oid > 0 && oid != lastOid) prefs.edit().putInt("last_order_id", oid).apply()
+                    }
+                    val li = json.optJSONObject("latest_incomplete")
+                    if (li != null) {
+                        val iid = li.optInt("id", 0)
+                        if (onInc && lastIncId > 0 && iid > lastIncId) {
+                            showOrderNotification(
+                                ctx,
+                                "💬 নতুন অসম্পূর্ণ অর্ডার #$iid",
+                                "${li.optString("customer", "কাস্টমার")} (${li.optString("phone", "")})"
+                            )
+                        }
+                        if (iid > 0 && iid != lastIncId) prefs.edit().putInt("last_inc_id", iid).apply()
+                    }
+                    if (onCourier) {
+                        val evs = json.optJSONArray("courier_events")
+                        val seen = prefs.getString("seen_courier_keys", "") ?: ""
+                        if (evs != null && evs.length() > 0) {
+                            val first = evs.getJSONObject(0)
+                            val key = first.optString("key", "")
+                            if (key.isNotEmpty() && !seen.contains(key)) {
+                                if (seen.isNotEmpty()) {
+                                    showOrderNotification(
+                                        ctx,
+                                        "🚚 কুরিয়ার আপডেট #${first.optInt("id")}",
+                                        "${first.optString("customer")} — ${first.optString("status")}"
+                                    )
+                                }
+                                prefs.edit().putString("seen_courier_keys", "$seen|$key".takeLast(400)).apply()
+                            }
+                        }
+                    }
+                }
+                conn.disconnect()
+                return true
+            } catch (_: Exception) {
+                return false
+            }
+        }
 
         fun selectedSoundUri(ctx: Context): Uri {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -121,8 +129,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                     val defaultUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.chime_cash_1}")
-                    val ch = NotificationChannel(CHANNEL_ID, "SS Business Pro ক্যাশ অ্যালার্ট", NotificationManager.IMPORTANCE_HIGH).apply {
-                        description = "নতুন অর্ডার ও কুরিয়ার নোটিফিকেশন (সাউন্ডসহ)"
+                    val ch = NotificationChannel(CHANNEL_ID, "SS Business Pro রিয়েল-টাইম অ্যালার্ট", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "নতুন অর্ডার ও কুরিয়ার নোটিফিকেশন (ক্যাশ সাউন্ডসহ)"
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0, 260, 110, 260)
                         setSound(defaultUri, attrs)
@@ -132,35 +140,62 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             }
         }
 
+        /**
+         * 100% Reliable Synchronous Audio Playback:
+         * Keeps strong reference in activePlayer so GC can NEVER kill playback mid-chime.
+         */
         fun playChimeDirect(ctx: Context) {
-            try {
-                val mp = MediaPlayer()
-                mp.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                mp.setDataSource(ctx, selectedSoundUri(ctx))
-                mp.setOnPreparedListener { it.start() }
-                mp.setOnCompletionListener { it.release() }
-                mp.prepareAsync()
-            } catch (_: Exception) {
-                try {
-                    val fallback = MediaPlayer.create(ctx, R.raw.chime_cash_1)
-                    fallback?.setOnCompletionListener { it.release() }
-                    fallback?.start()
-                } catch (_: Exception) {}
-            }
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val mode = prefs.getString("sound_mode", "chime_1") ?: "chime_1"
 
+            try {
+                activePlayer?.let {
+                    try { if (it.isPlaying) it.stop() } catch (_: Exception) {}
+                    try { it.release() } catch (_: Exception) {}
+                }
+                activePlayer = null
+
+                if (mode == "custom") {
+                    val uriStr = prefs.getString("custom_sound_uri", "") ?: ""
+                    if (uriStr.isNotEmpty()) {
+                        val rt = RingtoneManager.getRingtone(ctx.applicationContext, Uri.parse(uriStr))
+                        if (rt != null) {
+                            rt.play()
+                            vibratePhone(ctx)
+                            return
+                        }
+                    }
+                }
+
+                val resId = when (mode) {
+                    "chime_2" -> R.raw.chime_cash_2
+                    "chime_3" -> R.raw.chime_cash_3
+                    else      -> R.raw.chime_cash_1
+                }
+                val mp = MediaPlayer.create(ctx.applicationContext, resId)
+                if (mp != null) {
+                    activePlayer = mp
+                    mp.setVolume(1.0f, 1.0f)
+                    mp.setOnCompletionListener {
+                        try { it.release() } catch (_: Exception) {}
+                        if (activePlayer === it) activePlayer = null
+                    }
+                    mp.start()
+                }
+            } catch (_: Exception) {}
+
+            vibratePhone(ctx)
+        }
+
+        private fun vibratePhone(ctx: Context) {
             try {
                 @Suppress("DEPRECATION")
                 val vib = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 90, 200), -1))
+                    vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 220, 90, 220), -1))
                 } else {
                     @Suppress("DEPRECATION")
-                    vib?.vibrate(250)
+                    vib?.vibrate(280)
                 }
             } catch (_: Exception) {}
         }
@@ -184,6 +219,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setSound(selectedSoundUri(ctx))
                 .setVibrate(longArrayOf(0, 260, 110, 260))
                 .setAutoCancel(true)

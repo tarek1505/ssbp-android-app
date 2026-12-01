@@ -237,12 +237,30 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun saveAuthForAlerts(siteUrl: String, token: String, latestId: Int) {
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val prevId = prefs.getInt("last_order_id", 0)
             prefs.edit()
                 .putString("site_url", siteUrl)
                 .putString("token", token)
-                .putInt("last_order_id", latestId)
+                .putInt("last_order_id", if (latestId > prevId) latestId else prevId)
                 .apply()
             scheduleOrderPolling()
+            runOnUiThread { OrderMonitorService.start(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun setLiveMonitor(enabled: Boolean) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("live_monitor_on", enabled).apply()
+            runOnUiThread {
+                if (enabled) OrderMonitorService.start(this@MainActivity)
+                else OrderMonitorService.stop(this@MainActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun getLiveMonitor(): Boolean {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getBoolean("live_monitor_on", true)
         }
 
         @JavascriptInterface
@@ -261,6 +279,7 @@ class MainActivity : AppCompatActivity() {
         fun clearAuthForAlerts() {
             getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
             WorkManager.getInstance(this@MainActivity).cancelUniqueWork("ssbp_order_poll")
+            runOnUiThread { OrderMonitorService.stop(this@MainActivity) }
         }
 
         @JavascriptInterface

@@ -17,8 +17,10 @@
     cache: readJson(CACHE_KEY, { orders: {}, profit: {}, products: [], lowStock: null, blocked: [], categories: [] }),
     theme: localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light',
     alertPrefs: readJson(ALERT_PREFS_KEY, { newOrder: true, courier: true, incomplete: true, lowStock: true }),
-    notifications: [],
+    notifications: readJson('ssbp_notif_log_v4', []),
     unreadNotifs: 0,
+    notifTab: 'all',        // all | order | courier | settings
+    liveMonitorOn: (window.SSBPNative && window.SSBPNative.getLiveMonitor) ? !!window.SSBPNative.getLiveMonitor() : true,
     boot: null,
     licenseLocked: false,
     licenseMsg: '',
@@ -71,7 +73,7 @@
     state.soundMode = mode || 'custom';
     state.customSoundTitle = title || 'কাস্টম সাউন্ড';
     toast(`কাস্টম সাউন্ড সেট হয়েছে: ${state.customSoundTitle} ✓`);
-    if (state.modal === 'notif_center') render();
+    if (state.nav === 'notifs') render();
   };
 
   let pollTimer = null;
@@ -128,9 +130,13 @@
     toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2500);
   }
 
-  function pushLocalNotif(title, body, triggerSound = true) {
-    state.notifications.unshift({ title, body, time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }) });
-    if (state.notifications.length > 30) state.notifications.pop();
+  function pushLocalNotif(title, body, triggerSound = true, category = 'order', orderId = 0) {
+    state.notifications.unshift({
+      title, body, category, orderId,
+      time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+    });
+    if (state.notifications.length > 50) state.notifications.pop();
+    try { localStorage.setItem('ssbp_notif_log_v4', JSON.stringify(state.notifications)); } catch (_) {}
     state.unreadNotifs++;
     if (triggerSound) {
       if (window.SSBPNative && window.SSBPNative.triggerOrderNotification) {
@@ -218,7 +224,7 @@
         if (res.latest_order && res.latest_order.id) {
           const oid = Number(res.latest_order.id);
           if (state.alertPrefs.newOrder && state.lastOid > 0 && oid > state.lastOid) {
-            pushLocalNotif(`🎉 নতুন অর্ডার #${oid}`, `${res.latest_order.customer} — ${fmtTk(res.latest_order.total)}`, true);
+            pushLocalNotif(`🎉 নতুন অর্ডার #${oid}`, `${res.latest_order.customer} — ${fmtTk(res.latest_order.total)}`, true, 'order', oid);
             changed = true;
           }
           state.lastOid = oid;
@@ -232,7 +238,7 @@
         if (res.latest_incomplete && res.latest_incomplete.id) {
           const iid = Number(res.latest_incomplete.id);
           if (state.alertPrefs.incomplete && state.lastIncId > 0 && iid > state.lastIncId) {
-            pushLocalNotif(`💬 নতুন অসম্পূর্ণ অর্ডার #${iid}`, `${res.latest_incomplete.customer} (${res.latest_incomplete.phone})`, true);
+            pushLocalNotif(`💬 নতুন অসম্পূর্ণ অর্ডার #${iid}`, `${res.latest_incomplete.customer} (${res.latest_incomplete.phone})`, true, 'order', iid);
             changed = true;
           }
           state.lastIncId = iid;
@@ -244,7 +250,7 @@
           for (const ev of res.courier_events) {
             if (ev.key && !state.seenCourierKeys.includes(ev.key)) {
               if (state.seenCourierKeys.length > 0) {
-                pushLocalNotif(`🚚 কুরিয়ার আপডেট #${ev.id}`, `${ev.customer} — ${ev.status}`, true);
+                pushLocalNotif(`🚚 কুরিয়ার আপডেট #${ev.id}`, `${ev.customer} — ${ev.status}`, true, 'courier', Number(ev.id || 0));
                 changed = true;
               }
               state.seenCourierKeys.push(ev.key);
@@ -256,7 +262,7 @@
 
         // 4. Low Stock
         if (state.alertPrefs.lowStock && Number(res.low_stock_count || 0) > 0 && state.notifications.length === 0) {
-          pushLocalNotif('⚠️ লো স্টক অ্যালার্ট', `${res.low_stock_count}টি পণ্যের স্টক কম বা শেষ`, false);
+          pushLocalNotif('⚠️ লো স্টক অ্যালার্ট', `${res.low_stock_count}টি পণ্যের স্টক কম বা শেষ`, false, 'stock', 0);
         }
 
         if (changed) {
@@ -266,7 +272,7 @@
       } catch (_) {}
     };
     poll();
-    pollTimer = setInterval(poll, 22000);
+    pollTimer = setInterval(poll, 10000);
   }
 
   // ==================== SCREENS: LICENSE & LOGIN ====================
@@ -908,11 +914,87 @@
     </nav>`;
   }
 
+  function renderNotifsPage() {
+    const ap = state.alertPrefs;
+    const sm = state.soundMode || 'chime_1';
+    const nt = state.notifTab || 'all';
+    const filtered = state.notifications.filter(n => {
+      if (nt === 'all') return true;
+      if (nt === 'order') return (n.category === 'order' || !n.category);
+      if (nt === 'courier') return n.category === 'courier';
+      return false;
+    });
+
+    return `<div class="detail-view-anim">
+      <div class="detail-header" style="padding-bottom:24px;">
+        <div class="detail-topbar" style="margin-bottom:4px;">
+          <div class="detail-title-wrap">
+            <button class="icon-circle-btn" id="btn-notifs-back">‹</button>
+            <div class="detail-id">🔔 নোটিফিকেশন সেন্টার</div>
+          </div>
+          ${state.notifications.length > 0 && nt !== 'settings' ? `<button class="status-chip" id="btn-clear-notifs">সব মুছুন</button>` : ''}
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <button class="filter-tab ${nt === 'all' ? 'active' : ''}" data-ntab="all">সব <span class="filter-badge">${state.notifications.length}</span></button>
+        <button class="filter-tab ${nt === 'order' ? 'active' : ''}" data-ntab="order">🛒 অর্ডার</button>
+        <button class="filter-tab ${nt === 'courier' ? 'active' : ''}" data-ntab="courier">🚚 কুরিয়ার</button>
+        <button class="filter-tab ${nt === 'settings' ? 'active' : ''}" data-ntab="settings">⚙️ সাউন্ড</button>
+      </div>
+
+      <div class="page-body">
+        ${nt === 'settings' ? `
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">🔴 রিয়েল-টাইম ব্যাকগ্রাউন্ড মনিটর</div>
+            <div class="line-row" style="padding:4px 0;">
+              <div>
+                <div style="font-weight:700;font-size:13.5px;">অ্যাপ বন্ধ থাকলেও লাইভ অ্যালার্ট</div>
+                <div style="font-size:11.5px;color:var(--muted);">প্রতি ১২ সেকেন্ডে নতুন অর্ডার চেক করবে</div>
+              </div>
+              <button class="btn-send-sm ${state.liveMonitorOn ? 'green' : 'soft'}" id="btn-toggle-live-mon">${state.liveMonitorOn ? 'চালু' : 'বন্ধ'}</button>
+            </div>
+          </div>
+
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">🔊 নোটিফিকেশন সাউন্ড বাছাই করুন</div>
+            <div class="sound-grid">
+              <button class="sound-btn ${sm === 'chime_1' ? 'active' : ''}" data-sound-mode="chime_1">💰 ক্যাশ সাউন্ড ১ (ডিফল্ট)</button>
+              <button class="sound-btn ${sm === 'chime_2' ? 'active' : ''}" data-sound-mode="chime_2">💰 ক্যাশ সাউন্ড ২</button>
+              <button class="sound-btn ${sm === 'chime_3' ? 'active' : ''}" data-sound-mode="chime_3">💰 ক্যাশ সাউন্ড ৩</button>
+              <button class="sound-btn ${sm === 'custom' ? 'active' : ''}" id="btn-pick-device-sound">📱 ${sm === 'custom' && state.customSoundTitle ? esc(state.customSoundTitle) : 'ফোন থেকে বেছে নিন'}</button>
+            </div>
+            <button class="btn-primary-full" id="btn-test-chime" style="height:42px;font-size:14px;">🔊 সাউন্ড ও নোটিফিকেশন টেস্ট করুন</button>
+          </div>
+
+          <div class="card" style="margin:0;">
+            <div class="card-title">কোন কোন ঘটনায় নোটিফিকেশন পাবেন</div>
+            <div class="line-row"><span>🛒 নতুন অর্ডার এলে</span><button class="btn-send-sm ${ap.newOrder ? 'green' : 'soft'}" data-apref="newOrder">${ap.newOrder ? 'চালু' : 'বন্ধ'}</button></div>
+            <div class="line-row"><span>🚚 কুরিয়ার ডেলিভারি / রিটার্ন</span><button class="btn-send-sm ${ap.courier ? 'green' : 'soft'}" data-apref="courier">${ap.courier ? 'চালু' : 'বন্ধ'}</button></div>
+            <div class="line-row"><span>💬 নতুন অসম্পূর্ণ অর্ডার</span><button class="btn-send-sm ${ap.incomplete ? 'green' : 'soft'}" data-apref="incomplete">${ap.incomplete ? 'চালু' : 'বন্ধ'}</button></div>
+            <div class="line-row"><span>⚠️ লো স্টক অ্যালার্ট</span><button class="btn-send-sm ${ap.lowStock ? 'green' : 'soft'}" data-apref="lowStock">${ap.lowStock ? 'চালু' : 'বন্ধ'}</button></div>
+          </div>
+        ` : (filtered.length === 0
+          ? `<div class="empty-state">এই বিভাগে কোনো নোটিফিকেশন নেই।<br><br><button class="btn-send-sm" data-ntab="settings">⚙️ সাউন্ড ও সেটিংস দেখুন</button></div>`
+          : filtered.map(n => `
+              <div class="order-card" ${n.orderId ? `data-open-order="${n.orderId}"` : 'style="cursor:default;"'}>
+                <div class="oc-top" style="margin-bottom:4px;">
+                  <div style="font-weight:700;font-size:14px;">${esc(n.title)}</div>
+                  <span style="font-size:11px;color:var(--muted);">${esc(n.time)}</span>
+                </div>
+                <div style="font-size:13px;color:var(--muted);">${esc(n.body)}</div>
+              </div>`).join('')
+        )}
+      </div>
+    </div>`;
+  }
+
   function render() {
     if (!state.boot || state.licenseLocked) return;
     let html = state.detailOrder ? renderOrderDetailView()
+      : (state.nav === 'notifs' ? renderNotifsPage()
       : ((state.nav === 'orders' || state.nav === 'courier') ? renderOrdersView()
-      : (state.nav === 'profit' ? renderProfitView() : renderToolsView()));
+      : (state.nav === 'profit' ? renderProfitView() : renderToolsView())));
     ROOT.innerHTML = html + renderBottomNav() + renderModal();
     bindEvents();
   }
@@ -1008,16 +1090,25 @@
     if (g('btn-toggle-theme')) g('btn-toggle-theme').onclick = toggleTheme;
     if (g('btn-toggle-theme-2')) g('btn-toggle-theme-2').onclick = toggleTheme;
 
-    const openNotifs = () => { state.unreadNotifs = 0; state.modal = 'notif_center'; render(); };
+    const openNotifs = () => { state.unreadNotifs = 0; state.nav = 'notifs'; state.notifTab = 'all'; state.detailOrder = null; render(); };
     if (g('btn-open-notifs')) g('btn-open-notifs').onclick = openNotifs;
-    if (g('btn-open-notifs-2')) g('btn-open-notifs-2').onclick = openNotifs;
+    if (g('btn-open-notifs-2')) g('btn-open-notifs-2').onclick = () => { state.unreadNotifs = 0; state.nav = 'notifs'; state.notifTab = 'settings'; state.detailOrder = null; render(); };
+    if (g('btn-notifs-back')) g('btn-notifs-back').onclick = () => { state.nav = 'orders'; render(); refreshOrdersBackground(); };
+    if (g('btn-clear-notifs')) g('btn-clear-notifs').onclick = () => { state.notifications = []; localStorage.removeItem('ssbp_notif_log_v4'); render(); toast('সব নোটিফিকেশন মুছে ফেলা হয়েছে'); };
+    ROOT.querySelectorAll('[data-ntab]').forEach(b => b.onclick = () => { state.notifTab = b.dataset.ntab; render(); });
+    if (g('btn-toggle-live-mon')) g('btn-toggle-live-mon').onclick = () => {
+      state.liveMonitorOn = !state.liveMonitorOn;
+      if (window.SSBPNative && window.SSBPNative.setLiveMonitor) window.SSBPNative.setLiveMonitor(state.liveMonitorOn);
+      toast(state.liveMonitorOn ? 'লাইভ ব্যাকগ্রাউন্ড মনিটর চালু হয়েছে ✓' : 'লাইভ মনিটর বন্ধ হয়েছে');
+      render();
+    };
     ROOT.querySelectorAll('[data-apref]').forEach(b => b.onclick = () => {
       const k = b.dataset.apref; state.alertPrefs[k] = !state.alertPrefs[k];
       localStorage.setItem(ALERT_PREFS_KEY, JSON.stringify(state.alertPrefs));
       syncNativeAlertPrefs(); render();
     });
     if (g('btn-test-chime')) g('btn-test-chime').onclick = () => {
-      pushLocalNotif('🎉 টেস্ট অর্ডার #99999', 'Shop Somoy — ৳1,890 (সাউন্ড টেস্ট সফল!)', true);
+      pushLocalNotif('🎉 টেস্ট অর্ডার #99999', 'Shop Somoy — ৳1,890 (সাউন্ড টেস্ট সফল!)', true, 'order', 0);
       render();
     };
 
