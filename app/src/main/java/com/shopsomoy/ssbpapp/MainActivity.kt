@@ -204,6 +204,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun playChime() {
+            runOnUiThread {
+                OrderPollWorker.playChimeDirect(this@MainActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun setStatusBarColor(hex: String) {
+            runOnUiThread {
+                try {
+                    window.statusBarColor = Color.parseColor(hex)
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun saveAlertPrefs(newOrder: Boolean, incomplete: Boolean, courier: Boolean) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean("alert_new_order", newOrder)
+                .putBoolean("alert_incomplete", incomplete)
+                .putBoolean("alert_courier", courier)
+                .apply()
+            if (newOrder || incomplete || courier) scheduleOrderPolling()
+            else WorkManager.getInstance(this@MainActivity).cancelUniqueWork("ssbp_order_poll")
+        }
+
+        @JavascriptInterface
         fun openExternal(url: String) {
             runOnUiThread {
                 try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
