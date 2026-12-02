@@ -39,8 +39,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             if (siteUrl.isEmpty() || token.isEmpty()) return true
 
             val onOrder   = prefs.getBoolean("alert_new_order", true)
-            val onInc     = prefs.getBoolean("alert_incomplete", true)
-            val onCourier = prefs.getBoolean("alert_courier", true)
+            val onInc     = prefs.getBoolean("alert_incomplete", false)
+            val onCourier = prefs.getBoolean("alert_courier", false)
             val lastOid   = prefs.getInt("last_order_id", 0)
             val lastIncId = prefs.getInt("last_inc_id", 0)
 
@@ -105,17 +105,18 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             }
         }
 
-        fun selectedSoundUri(ctx: Context): Uri {
+        fun selectedSoundUri(ctx: Context, eventType: String = "order"): Uri {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val mode = prefs.getString("sound_mode", "chime_1") ?: "chime_1"
+            val defMode = if (eventType == "courier") "chime_3" else "chime_2"
+            val mode = prefs.getString("sound_mode_$eventType", prefs.getString("sound_mode", defMode)) ?: defMode
             if (mode == "custom") {
-                val uriStr = prefs.getString("custom_sound_uri", "") ?: ""
+                val uriStr = prefs.getString("custom_sound_uri_$eventType", prefs.getString("custom_sound_uri", "")) ?: ""
                 if (uriStr.isNotEmpty()) return Uri.parse(uriStr)
             }
             val resId = when (mode) {
-                "chime_2" -> R.raw.chime_cash_2
+                "chime_1" -> R.raw.chime_cash_1
                 "chime_3" -> R.raw.chime_cash_3
-                else      -> R.raw.chime_cash_1
+                else      -> R.raw.chime_cash_2
             }
             return Uri.parse("android.resource://${ctx.packageName}/$resId")
         }
@@ -144,9 +145,10 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
          * 100% Reliable Synchronous Audio Playback:
          * Keeps strong reference in activePlayer so GC can NEVER kill playback mid-chime.
          */
-        fun playChimeDirect(ctx: Context) {
+        fun playChimeDirect(ctx: Context, eventType: String = "order") {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val mode = prefs.getString("sound_mode", "chime_1") ?: "chime_1"
+            val defMode = if (eventType == "courier") "chime_3" else "chime_2"
+            val mode = prefs.getString("sound_mode_$eventType", prefs.getString("sound_mode", defMode)) ?: defMode
 
             try {
                 activePlayer?.let {
@@ -156,7 +158,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 activePlayer = null
 
                 if (mode == "custom") {
-                    val uriStr = prefs.getString("custom_sound_uri", "") ?: ""
+                    val uriStr = prefs.getString("custom_sound_uri_$eventType", prefs.getString("custom_sound_uri", "")) ?: ""
                     if (uriStr.isNotEmpty()) {
                         val rt = RingtoneManager.getRingtone(ctx.applicationContext, Uri.parse(uriStr))
                         if (rt != null) {
@@ -168,9 +170,9 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 }
 
                 val resId = when (mode) {
-                    "chime_2" -> R.raw.chime_cash_2
+                    "chime_1" -> R.raw.chime_cash_1
                     "chime_3" -> R.raw.chime_cash_3
-                    else      -> R.raw.chime_cash_1
+                    else      -> R.raw.chime_cash_2
                 }
                 val mp = MediaPlayer.create(ctx.applicationContext, resId)
                 if (mp != null) {
@@ -200,9 +202,9 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             } catch (_: Exception) {}
         }
 
-        fun showOrderNotification(ctx: Context, title: String, body: String) {
+        fun showOrderNotification(ctx: Context, title: String, body: String, eventType: String = "order") {
             ensureChannel(ctx)
-            playChimeDirect(ctx)
+            playChimeDirect(ctx, eventType)
 
             val intent = Intent(ctx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

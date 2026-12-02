@@ -54,6 +54,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var pendingSoundEvent: String = "order"
+
     private val ringtoneLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK && res.data != null) {
             @Suppress("DEPRECATION")
@@ -63,19 +65,21 @@ class MainActivity : AppCompatActivity() {
                 res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
             }
             if (uri != null) {
+                val ev = pendingSoundEvent
                 val title = try {
                     RingtoneManager.getRingtone(this, uri)?.getTitle(this) ?: "কাস্টম সাউন্ড"
                 } catch (_: Exception) { "কাস্টম সাউন্ড" }
                 val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit()
-                    .putString("sound_mode", "custom")
-                    .putString("custom_sound_uri", uri.toString())
-                    .putString("custom_sound_title", title)
+                    .putString("sound_mode_$ev", "custom")
+                    .putString("custom_sound_uri_$ev", uri.toString())
+                    .putString("custom_sound_title_$ev", title)
                     .apply()
-                OrderPollWorker.playChimeDirect(this)
+                OrderPollWorker.playChimeDirect(this, ev)
                 val safeTitle = JSONObject.quote(title)
+                val safeEv = JSONObject.quote(ev)
                 webView.post {
-                    webView.evaluateJavascript("window.onNativeSoundPicked && window.onNativeSoundPicked('custom', $safeTitle);", null)
+                    webView.evaluateJavascript("window.onNativeSoundPicked && window.onNativeSoundPicked('custom', $safeTitle, $safeEv);", null)
                 }
             }
         }
@@ -201,37 +205,63 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun pickCustomSound() {
+        fun pickCustomSoundFor(eventType: String) {
+            pendingSoundEvent = if (eventType == "courier") "courier" else "order"
             runOnUiThread {
                 val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-                val existing = prefs.getString("custom_sound_uri", "") ?: ""
+                val existing = prefs.getString("custom_sound_uri_$pendingSoundEvent", "") ?: ""
                 val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
                     putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
                     putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "নোটিফিকেশন সাউন্ড বেছে নিন")
                     putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
                     putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                    if (existing.isNotEmpty()) {
-                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existing))
-                    }
+                    if (existing.isNotEmpty()) putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existing))
                 }
                 ringtoneLauncher.launch(intent)
             }
         }
 
         @JavascriptInterface
-        fun setSoundMode(mode: String) {
+        fun setEventSound(eventType: String, mode: String) {
+            val ev = if (eventType == "courier") "courier" else "order"
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putString("sound_mode", mode).apply()
-            runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity) }
+            prefs.edit().putString("sound_mode_$ev", mode).apply()
+            runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity, ev) }
         }
 
         @JavascriptInterface
         fun getSoundInfo(): String {
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
             val obj = JSONObject()
-            obj.put("mode", prefs.getString("sound_mode", "chime_1") ?: "chime_1")
-            obj.put("customTitle", prefs.getString("custom_sound_title", "") ?: "")
+            obj.put("orderMode", prefs.getString("sound_mode_order", "chime_2") ?: "chime_2")
+            obj.put("orderTitle", prefs.getString("custom_sound_title_order", "") ?: "")
+            obj.put("courierMode", prefs.getString("sound_mode_courier", "chime_3") ?: "chime_3")
+            obj.put("courierTitle", prefs.getString("custom_sound_title_courier", "") ?: "")
             return obj.toString()
+        }
+
+        @JavascriptInterface
+        fun printHtml(html: String, jobName: String) {
+            runOnUiThread {
+                try {
+                    val pwv = WebView(this@MainActivity)
+                    pwv.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            val pm = getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+                            val adapter = view.createPrintDocumentAdapter(jobName.ifEmpty { "SSBP-Print" })
+                            pm.print(jobName.ifEmpty { "SSBP-Print" }, adapter, android.print.PrintAttributes.Builder().build())
+                        }
+                    }
+                    pwv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "প্রিন্ট শুরু করা যায়নি", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun triggerOrderNotificationFor(title: String, body: String, eventType: String) {
+            runOnUiThread { OrderPollWorker.showOrderNotification(this@MainActivity, title, body, eventType) }
         }
 
         @JavascriptInterface
