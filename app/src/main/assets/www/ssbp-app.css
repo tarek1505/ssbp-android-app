@@ -159,7 +159,7 @@ html, body {
 }
 .st-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
-.page-body { padding: 8px 12px 16px; animation: fadeSlide 0.14s ease-out; }
+.page-body { padding: 8px 12px 16px; animation: none; }
 
 /* Ultra-Clean Order Card */
 .order-card {
@@ -604,3 +604,72 @@ body[data-theme="dark"] .hero-header {
 }
 .gal-thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .gal-thumb { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); }
+
+
+/* v6.0 Zero-Shake, Time-of-Day Dynamic Hero Themes, Floating Sticky Chips & Modern Toggle Switches */
+.page-body { animation: none !important; }
+
+/* Time-of-day dynamic hero backgrounds (Light Mode) */
+.hero-header.hero-morning {
+  background:
+    radial-gradient(circle at 85% 15%, rgba(251, 191, 36, 0.35) 0%, transparent 45%),
+    radial-gradient(circle at 15% 85%, rgba(56, 189, 248, 0.32) 0%, transparent 50%),
+    linear-gradient(150deg, #0c4a6e 0%, #0284c7 52%, #0ea5e9 100%);
+}
+.hero-header.hero-noon {
+  background:
+    radial-gradient(circle at 15% 18%, rgba(56, 189, 248, 0.28) 0%, transparent 48%),
+    radial-gradient(circle at 88% 82%, rgba(99, 102, 241, 0.34) 0%, transparent 52%),
+    linear-gradient(150deg, #071647 0%, #13359c 52%, #2563eb 100%);
+}
+.hero-header.hero-evening {
+  background:
+    radial-gradient(circle at 82% 20%, rgba(251, 146, 60, 0.42) 0%, transparent 48%),
+    radial-gradient(circle at 18% 85%, rgba(168, 85, 247, 0.36) 0%, transparent 52%),
+    linear-gradient(150deg, #3b0764 0%, #6d28d9 50%, #ea580c 100%);
+}
+.hero-header.hero-night {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.28) 0%, transparent 50%),
+    radial-gradient(circle at 85% 80%, rgba(14, 165, 233, 0.22) 0%, transparent 50%),
+    linear-gradient(150deg, #020617 0%, #0f172a 55%, #1e3a8a 100%);
+}
+
+/* Floating Sticky Filter Row (ONLY chips float cleanly when scrolled) */
+.sticky-status-wrap {
+  position: sticky; top: 0; z-index: 24;
+  background: rgba(238, 242, 249, 0.92);
+  backdrop-filter: blur(12px);
+  padding: 8px 0;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+body[data-theme="dark"] .sticky-status-wrap {
+  background: rgba(11, 17, 32, 0.92);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+/* Modern iOS/Material Pill Toggle Switch */
+.ss-switch {
+  position: relative; display: inline-block; width: 46px; height: 26px; flex-shrink: 0;
+}
+.ss-switch input { opacity: 0; width: 0; height: 0; }
+.ss-slider {
+  position: absolute; cursor: pointer; inset: 0;
+  background: #cbd5e1; border-radius: 999px; transition: background 0.2s ease;
+}
+body[data-theme="dark"] .ss-slider { background: #334155; }
+.ss-slider::before {
+  content: ''; position: absolute; height: 20px; width: 20px; left: 3px; bottom: 3px;
+  background: #fff; border-radius: 50%; transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+}
+.ss-switch input:checked + .ss-slider { background: #10b981; }
+.ss-switch input:checked + .ss-slider::before { transform: translateX(20px); }
+
+.gal-thumb-wrap { position: relative; display: inline-block; }
+.gal-del-btn {
+  position: absolute; top: -5px; right: -5px; width: 18px; height: 18px;
+  border-radius: 50%; border: none; background: #ef4444; color: #fff;
+  font-size: 10px; font-weight: 700; cursor: pointer; line-height: 1;
+}

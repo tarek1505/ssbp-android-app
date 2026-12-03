@@ -47,8 +47,16 @@ class MainActivity : AppCompatActivity() {
         val cb = filePathCallback
         filePathCallback = null
         if (cb == null) return@registerForActivityResult
-        if (res.resultCode == RESULT_OK && res.data?.data != null) {
-            cb.onReceiveValue(arrayOf(res.data!!.data!!))
+        if (res.resultCode == RESULT_OK && res.data != null) {
+            val clip = res.data?.clipData
+            if (clip != null && clip.itemCount > 0) {
+                val uris = Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                cb.onReceiveValue(uris)
+            } else if (res.data?.data != null) {
+                cb.onReceiveValue(arrayOf(res.data!!.data!!))
+            } else {
+                cb.onReceiveValue(null)
+            }
         } else {
             cb.onReceiveValue(null)
         }
@@ -141,6 +149,9 @@ class MainActivity : AppCompatActivity() {
                 val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "image/*"
+                    if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
                 }
                 fileChooserLauncher.launch(Intent.createChooser(intent, "পণ্যের ছবি বাছাই করুন"))
                 return true
@@ -179,6 +190,15 @@ class MainActivity : AppCompatActivity() {
         })
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.postDelayed({
+                webView.evaluateJavascript("window.onNativeResume && window.onNativeResume();", null)
+            }, 300)
+        }
     }
 
     private fun scheduleOrderPolling() {
