@@ -261,10 +261,40 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun printUrl(url: String, jobName: String) {
+            runOnUiThread {
+                try {
+                    val pwv = WebView(this@MainActivity)
+                    pwv.settings.javaScriptEnabled = true
+                    pwv.settings.domStorageEnabled = true
+                    pwv.settings.useWideViewPort = true
+                    pwv.settings.loadWithOverviewMode = true
+                    pwv.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, loadedUrl: String) {
+                            view.postDelayed({
+                                try {
+                                    val pm = getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+                                    val adapter = view.createPrintDocumentAdapter(jobName.ifEmpty { "SSBP-Print" })
+                                    pm.print(jobName.ifEmpty { "SSBP-Print" }, adapter, android.print.PrintAttributes.Builder()
+                                        .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
+                                        .build())
+                                } catch (_: Exception) {}
+                            }, 650)
+                        }
+                    }
+                    pwv.loadUrl(url)
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "প্রিন্ট শুরু করা যায়নি", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun printHtml(html: String, jobName: String) {
             runOnUiThread {
                 try {
                     val pwv = WebView(this@MainActivity)
+                    pwv.settings.javaScriptEnabled = true
                     pwv.webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String) {
                             val pm = getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
@@ -275,6 +305,49 @@ class MainActivity : AppCompatActivity() {
                     pwv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 } catch (_: Exception) {
                     Toast.makeText(this@MainActivity, "প্রিন্ট শুরু করা যায়নি", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun syncLastOrderId(oid: Int) {
+            if (oid <= 0) return
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val prev = prefs.getInt("last_order_id", 0)
+            if (oid > prev) prefs.edit().putInt("last_order_id", oid).apply()
+        }
+
+        @JavascriptInterface
+        fun getLastOrderId(): Int {
+            return getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE).getInt("last_order_id", 0)
+        }
+
+        @JavascriptInterface
+        fun getNotifDiagnostics(): String {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) nm.areNotificationsEnabled() else true
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val batOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm.isIgnoringBatteryOptimizations(packageName) else true
+            val obj = JSONObject()
+            obj.put("notifGranted", notifOk)
+            obj.put("batteryIgnored", batOk)
+            obj.put("liveMonitorOn", prefs.getBoolean("live_monitor_on", true))
+            obj.put("lastOrderId", prefs.getInt("last_order_id", 0))
+            obj.put("lastPollMs", prefs.getLong("last_poll_ms", 0L))
+            return obj.toString()
+        }
+
+        @JavascriptInterface
+        fun requestBatteryIgnore() {
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        startActivity(intent)
+                    }
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "ফোনের Battery Settings থেকে অ্যাপটি Unrestricted করে দিন।", Toast.LENGTH_LONG).show()
                 }
             }
         }

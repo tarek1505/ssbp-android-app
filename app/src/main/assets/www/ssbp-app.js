@@ -34,7 +34,7 @@
     notifications: readJson('ssbp_notif_log_v4', []),
     unreadNotifs: 0,
     notifTab: 'all',
-    liveMonitorOn: (window.SSBPNative && window.SSBPNative.getLiveMonitor) ? !!window.SSBPNative.getLiveMonitor() : false,
+    liveMonitorOn: (window.SSBPNative && window.SSBPNative.getLiveMonitor) ? !!window.SSBPNative.getLiveMonitor() : true,
     orderSoundMode: 'chime_2',
     orderSoundTitle: '',
     courierSoundMode: 'chime_3',
@@ -55,6 +55,9 @@
     detailTimelineOpen: false,
     profitRange: 'today',
     productSearch: '',
+    productPage: 1,
+    productTotal: 0,
+    productTotalPages: 1,
     productSub: 'list',     // list | upload | edit
     editProductData: null,
     uploadType: 'simple',   // simple | variable
@@ -258,21 +261,43 @@
   async function runPollOnce() {
     if (!state.session || state.licenseLocked || document.hidden) return;
     try {
+      // Sync with native last_order_id first so background-alerted orders aren't duplicated
+      if (window.SSBPNative && window.SSBPNative.getLastOrderId) {
+        const nid = Number(window.SSBPNative.getLastOrderId() || 0);
+        if (nid > state.lastOid) {
+          state.lastOid = nid;
+          localStorage.setItem('ssbp_last_oid_v5', String(nid));
+        }
+      }
+
       const res = await api('/alerts/poll', { silent: true });
       let changed = false;
 
-      if (res.latest_order && res.latest_order.id) {
-        const oid = Number(res.latest_order.id);
-        if (state.alertPrefs.newOrder && state.lastOid > 0 && oid > state.lastOid) {
-          pushLocalNotif(`🎉 নতুন অর্ডার #${oid}`, `${res.latest_order.customer} — ${fmtTk(res.latest_order.total)}`, true, 'order', oid);
-          changed = true;
+      const rec = Array.isArray(res.recent_orders) && res.recent_orders.length > 0
+        ? res.recent_orders
+        : (res.latest_order && res.latest_order.id ? [res.latest_order] : []);
+
+      if (rec.length > 0) {
+        const newestId = Number(rec[0].id || 0);
+        if (state.lastOid === 0 && newestId > 0) {
+          state.lastOid = newestId;
+          localStorage.setItem('ssbp_last_oid_v5', String(newestId));
+        } else if (state.alertPrefs.newOrder && state.lastOid > 0) {
+          for (let i = rec.length - 1; i >= 0; i--) {
+            const it = rec[i];
+            const oid = Number(it.id || 0);
+            if (oid > state.lastOid) {
+              pushLocalNotif(`🎉 নতুন অর্ডার #${oid}`, `${it.customer || 'কাস্টমার'} — ${fmtTk(it.total || 0)}`, true, 'order', oid);
+              changed = true;
+            }
+          }
+          if (newestId > state.lastOid) {
+            state.lastOid = newestId;
+            localStorage.setItem('ssbp_last_oid_v5', String(newestId));
+          }
         }
-        if (oid > state.lastOid) {
-          state.lastOid = oid;
-          localStorage.setItem('ssbp_last_oid_v5', String(oid));
-        }
-        if (window.SSBPNative && window.SSBPNative.saveAuthForAlerts) {
-          window.SSBPNative.saveAuthForAlerts(state.session.siteUrl, state.session.token, state.lastOid);
+        if (window.SSBPNative && window.SSBPNative.syncLastOrderId && state.lastOid > 0) {
+          window.SSBPNative.syncLastOrderId(state.lastOid);
         }
       }
 
@@ -379,11 +404,19 @@
     if (!state.session || !state.session.token) { renderLogin(); return; }
     try {
       state.boot = await api('/bootstrap');
+      const bootLatest = Number(state.boot.latest_order_id || 0);
+      if (bootLatest > state.lastOid) {
+        state.lastOid = bootLatest;
+        localStorage.setItem('ssbp_last_oid_v5', String(bootLatest));
+      }
+      if (window.SSBPNative && window.SSBPNative.saveAuthForAlerts) {
+        window.SSBPNative.saveAuthForAlerts(state.session.siteUrl, state.session.token, state.lastOid);
+      }
       render();
       refreshOrdersBackground(false);
       startSmartPolling();
       setTimeout(() => {
-        api('/products', { silent: true }).then(r => { state.cache.products = r.products || []; saveCache(); }).catch(() => {});
+        refreshProductsBackground(true);
         api('/categories', { silent: true }).then(r => { state.cache.categories = r.categories || []; saveCache(); }).catch(() => {});
         if (state.boot.user.can_profit) refreshProfitBackground(true);
       }, 500);
@@ -428,9 +461,12 @@
 
   async function refreshProductsBackground(silent = false) {
     try {
-      const q = state.productSearch ? `?search=${encodeURIComponent(state.productSearch)}` : '';
-      const res = await api('/products' + q, { silent });
-      state.cache.products = res.products || []; saveCache();
+      const qs = `?page=${state.productPage}&per_page=15${state.productSearch ? '&search=' + encodeURIComponent(state.productSearch) : ''}`;
+      const res = await api('/products' + qs, { silent });
+      state.cache.products = res.products || [];
+      state.productTotal = Number(res.total || state.cache.products.length);
+      state.productTotalPages = Math.max(1, Number(res.total_pages || 1));
+      saveCache();
       if (state.nav === 'products' && state.productSub === 'list') render();
     } catch (_) {}
   }
@@ -573,9 +609,12 @@
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px 2px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px 2px;gap:6px;flex-wrap:wrap;">
         <span style="font-size:12px;font-weight:700;color:var(--muted);">মোট অর্ডার (${d.total || (d.orders ? d.orders.length : 0)}) · পেজ ${d.page || 1}/${d.total_pages || 1}</span>
-        ${b.user.can_edit ? `<button class="btn-send-sm ${state.bulkMode ? '' : 'soft'}" id="btn-toggle-bulk" style="padding:4px 10px;font-size:11.5px;">${state.bulkMode ? '✓ বাল্ক বন্ধ' : '☑️ বাল্ক সিলেক্ট'}</button>` : ''}
+        <div style="display:flex;gap:6px;align-items:center;">
+          ${b.user.can_edit && state.statusFilter === 'trash' && (d.orders || []).length > 0 ? `<button class="btn-send-sm soft" id="btn-trash-select-all" style="padding:4px 10px;font-size:11.5px;">☑️ সব সিলেক্ট</button>` : ''}
+          ${b.user.can_edit ? `<button class="btn-send-sm ${state.bulkMode ? '' : 'soft'}" id="btn-toggle-bulk" style="padding:4px 10px;font-size:11.5px;">${state.bulkMode ? '✓ বাল্ক বন্ধ' : '☑️ বাল্ক সিলেক্ট'}</button>` : ''}
+        </div>
       </div>
 
       <!-- Floating Sticky Ordered Status Filter Bar (WP Admin Exact Colors + Trash) -->
@@ -713,7 +752,10 @@
       const ep = state.editProductData;
       const cats = state.cache.categories || [];
       return `<div class="detail-view-anim">
-        <div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;"><div class="detail-title-wrap"><button class="icon-circle-btn" id="btn-prod-back">‹</button><div class="detail-id">পণ্য এডিট #${ep.id}</div></div></div></div>
+        <div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;">
+          <div class="detail-title-wrap"><button class="icon-circle-btn" id="btn-prod-back">‹</button><div class="detail-id">পণ্য এডিট #${ep.id}</div></div>
+          ${ep.permalink ? `<button class="status-chip" data-open-track="${esc(ep.permalink)}">👁️ প্রিভিউ ↗</button>` : ''}
+        </div></div>
         <div class="page-body">
           <div class="card" style="margin:0;">
             <div class="field"><label>প্রধান ছবি</label>
@@ -727,8 +769,25 @@
               </div>
             </div>
             <div class="field"><label>পণ্যের নাম *</label><input class="input" id="ed-name" value="${esc(ep.name || '')}"></div>
-            <div class="grid-2"><div class="field"><label>রেগুলার দাম (৳)</label><input class="input" type="number" id="ed-reg" value="${esc(ep.regular_price || '')}"></div><div class="field"><label>সেল দাম (৳)</label><input class="input" type="number" id="ed-sale" value="${esc(ep.sale_price || '')}"></div></div>
-            <div class="grid-2"><div class="field"><label>কেনা দাম (৳)</label><input class="input" type="number" id="ed-cost" value="${esc(ep.cost_price || '')}"></div><div class="field"><label>স্টক</label><input class="input" type="number" id="ed-stock" value="${ep.stock_quantity !== null && ep.stock_quantity !== undefined ? ep.stock_quantity : ''}" placeholder="Unlimited"></div></div>
+            <div class="grid-2"><div class="field"><label>SKU কোড</label><input class="input" id="ed-sku" value="${esc(ep.sku || '')}" placeholder="SKU-001"></div><div class="field"><label>ওজন (kg)</label><input class="input" id="ed-weight" value="${esc(ep.weight || '')}" placeholder="0.5"></div></div>
+            ${ep.type !== 'variable' ? `
+              <div class="grid-2"><div class="field"><label>রেগুলার দাম (৳)</label><input class="input" type="number" id="ed-reg" value="${esc(ep.regular_price || '')}"></div><div class="field"><label>সেল দাম (৳)</label><input class="input" type="number" id="ed-sale" value="${esc(ep.sale_price || '')}"></div></div>
+            ` : ''}
+            <div class="grid-2"><div class="field"><label>কেনা দাম (৳)</label><input class="input" type="number" id="ed-cost" value="${esc(ep.cost_price || '')}"></div><div class="field"><label>স্টক স্ট্যাটাস</label><select class="select" id="ed-stock-st"><option value="instock" ${ep.stock_status === 'instock' ? 'selected' : ''}>স্টকে আছে (In Stock)</option><option value="outofstock" ${ep.stock_status === 'outofstock' ? 'selected' : ''}>স্টক শেষ (Out of Stock)</option><option value="onbackorder" ${ep.stock_status === 'onbackorder' ? 'selected' : ''}>ব্যাকঅর্ডার</option></select></div></div>
+            <div class="line-row" style="margin-bottom:8px;"><span>স্টক সংখ্যা ম্যানেজ করুন</span>${swHtml('ed-manage-stock', !!ep.manage_stock)}</div>
+            <div class="field"><label>স্টক সংখ্যা (খালি রাখলে আনলিমিটেড)</label><input class="input" type="number" id="ed-stock" value="${ep.stock_quantity !== null && ep.stock_quantity !== undefined ? ep.stock_quantity : ''}" placeholder="Unlimited"></div>
+            ${ep.type === 'variable' && Array.isArray(ep.variations) && ep.variations.length > 0 ? `
+              <div class="field"><label>🎨 ভ্যারিয়েন্ট এডিট (${ep.variations.length}টি)</label>
+                ${ep.variations.map((v, i) => `
+                  <div style="background:var(--card-soft);padding:10px;border-radius:10px;margin-bottom:8px;">
+                    <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;">${esc(v.label)}</div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 0.8fr;gap:6px;">
+                      <input class="input" type="number" data-ev-reg="${i}" placeholder="রেগুলার" value="${esc(v.regular_price || '')}">
+                      <input class="input" type="number" data-ev-sale="${i}" placeholder="সেল দাম" value="${esc(v.sale_price || '')}">
+                      <input class="input" type="number" data-ev-stk="${i}" placeholder="স্টক" value="${v.stock_quantity !== null && v.stock_quantity !== undefined ? v.stock_quantity : ''}">
+                    </div>
+                  </div>`).join('')}
+              </div>` : ''}
             <div class="grid-2">
               <div class="field"><label>ক্যাটাগরি</label><select class="select" id="ed-cat"><option value="">নির্বাচন করুন</option>${cats.map(c => `<option value="${c.id}" ${Number(ep.category_id) === Number(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
               <div class="field"><label>স্ট্যাটাস</label><select class="select" id="ed-status"><option value="publish" ${ep.status === 'publish' ? 'selected' : ''}>পাবলিশ</option><option value="draft" ${ep.status !== 'publish' ? 'selected' : ''}>ড্রাফট</option></select></div>
@@ -784,10 +843,20 @@
     }
 
     const list = state.cache.products || [];
+    const tp = Math.max(1, state.productTotalPages || 1), cp = Math.min(tp, state.productPage || 1);
+    let prodPager = '';
+    if (tp > 1) {
+      const btns = [];
+      btns.push(`<button class="pg-btn" data-ppage="${Math.max(1, cp - 1)}" ${cp <= 1 ? 'disabled' : ''}>‹</button>`);
+      const s = Math.max(1, cp - 2), e = Math.min(tp, cp + 2);
+      for (let i = s; i <= e; i++) btns.push(`<button class="pg-btn ${i === cp ? 'active' : ''}" data-ppage="${i}">${i}</button>`);
+      btns.push(`<button class="pg-btn" data-ppage="${Math.min(tp, cp + 1)}" ${cp >= tp ? 'disabled' : ''}>›</button>`);
+      prodPager = `<div class="pager-bar">${btns.join('')}</div>`;
+    }
     return `
       <div class="hero-header ${heroTimeClass()}" style="padding-bottom:16px;">
         <div class="hero-top" style="margin-bottom:10px;">
-          <div><div class="hero-greeting">${esc(state.boot.shop_name)}</div><div class="hero-shop">সব পণ্য (${list.length})</div></div>
+          <div><div class="hero-greeting">${esc(state.boot.shop_name)}</div><div class="hero-shop">সব পণ্য (${state.productTotal || list.length}) · পেজ ${cp}/${tp}</div></div>
           ${u.can_edit ? `<button class="btn-send-sm green" id="btn-open-prod-upload">＋ নতুন পণ্য</button>` : ''}
         </div>
         <div class="header-search-wrap" style="margin-bottom:0;"><input class="header-search-input" id="input-prod-search" placeholder="পণ্যের নাম খুঁজুন..." value="${esc(state.productSearch)}"><button class="icon-circle-btn" id="btn-prod-search">🔍</button></div>
@@ -799,13 +868,14 @@
               ${pr.image ? `<img src="${esc(pr.image)}" style="width:52px;height:52px;border-radius:10px;object-fit:cover;flex-shrink:0;">` : `<div style="width:52px;height:52px;border-radius:10px;background:var(--card-soft);display:flex;align-items:center;justify-content:center;">📦</div>`}
               <div style="flex:1;min-width:0;">
                 <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(pr.name)}</div>
-                <div style="font-size:11.5px;color:var(--muted);">${pr.type === 'variable' ? `ভ্যারিয়েবল (${(pr.variations || []).length})` : 'সিম্পল'} · <span style="color:${pr.status === 'publish' ? '#10b981' : '#f59e0b'};font-weight:700;">${pr.status === 'publish' ? 'চালু' : 'বন্ধ'}</span></div>
+                <div style="font-size:11.5px;color:var(--muted);">${pr.type === 'variable' ? `ভ্যারিয়েবল (${(pr.variations || []).length})` : 'সিম্পল'}${pr.sku ? ` · ${esc(pr.sku)}` : ''} · <span style="color:${pr.status === 'publish' ? '#10b981' : '#f59e0b'};font-weight:700;">${pr.status === 'publish' ? 'চালু' : 'বন্ধ'}</span></div>
               </div>
               ${u.can_edit ? `<button class="btn-send-sm soft" data-prod-edit="${pr.id}">✏️ এডিট</button>` : ''}
             </div>
             <div class="grid-2" style="margin-bottom:8px;"><div><label style="font-size:11px;color:var(--muted);">দাম (৳)</label><input class="input" type="number" id="pr-price-${pr.id}" value="${esc(pr.regular_price || pr.price)}"></div><div><label style="font-size:11px;color:var(--muted);">স্টক</label><input class="input" type="number" id="pr-stock-${pr.id}" value="${pr.stock_quantity !== null ? pr.stock_quantity : ''}" placeholder="Unlimited"></div></div>
             ${u.can_edit ? `<div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn-send-sm soft" data-prod-toggle="${pr.id}" data-status="${pr.status === 'publish' ? 'draft' : 'publish'}">${pr.status === 'publish' ? 'বন্ধ করুন' : 'চালু করুন'}</button><button class="btn-send-sm" data-prod-save="${pr.id}">কুইক সেভ</button></div>` : ''}
           </div>`).join('')}
+        ${prodPager}
       </div>`;
   }
 
@@ -955,25 +1025,102 @@
         </div>` : ''}</div></div>`;
     }
 
+    if (state.toolSub === 'courier_cfg') {
+      const cc = td.courierCfg || {};
+      return `<div class="detail-view-anim"><div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;"><div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">🚚 কুরিয়ার ও স্লিপ সেটিংস</div></div></div></div>
+        <div class="page-body"><div class="card" style="margin:0;">
+          <div class="line-row"><span>Steadfast চালু (${cc.steadfast_key_set ? 'Key সেট ✓' : 'Key নেই'})</span>${swHtml('cc-sf', !!cc.steadfast_enabled)}</div>
+          <div class="line-row"><span>Pathao চালু (${cc.pathao_key_set ? 'Key সেট ✓' : 'Key নেই'})</span>${swHtml('cc-pt', !!cc.pathao_enabled)}</div>
+          <div class="line-row"><span>RedX চালু (${cc.redx_key_set ? 'Key সেট ✓' : 'Key নেই'})</span>${swHtml('cc-rx', !!cc.redx_enabled)}</div>
+          <div class="line-row"><span>কুরিয়ার অটো স্ট্যাটাস সিঙ্ক</span>${swHtml('cc-auto', !!cc.auto_status)}</div>
+          <div class="field" style="margin-top:10px;"><label>প্রতি A4 পেজে প্যাকিং স্লিপ সংখ্যা</label>
+            <select class="select" id="cc-spp">
+              ${['4', '6', '8', '10', '12'].map(n => `<option value="${n}" ${String(cc.slips_per_page || '6') === n ? 'selected' : ''}>${n} টি স্লিপ / A4 পেজ</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>নতুন Steadfast API Key (বদলাতে চাইলে)</label><input class="input" id="cc-sf-key" placeholder="খালি রাখলে আগেরটিই থাকবে"></div>
+          <div class="field"><label>নতুন Steadfast Secret Key</label><input class="input" id="cc-sf-sec" placeholder="খালি রাখলে আগেরটিই থাকবে"></div>
+          <button class="btn-primary-full" id="btn-save-cc">সেভ করুন ✓</button>
+        </div></div></div>`;
+    }
+
+    if (state.toolSub === 'order_tools') {
+      const ot = td.orderTools || {};
+      return `<div class="detail-view-anim"><div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;"><div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">📋 অর্ডার টুলস ও ইনভয়েস</div></div></div></div>
+        <div class="page-body">
+          <div class="card" style="margin:0 0 12px;">
+            <div class="line-row"><span>ইনভয়েস ও স্লিপ ফিচার চালু</span>${swHtml('ot-inv', !!ot.invoice_enabled)}</div>
+            <div class="line-row"><span>অর্ডার নোট কলাম চালু</span>${swHtml('ot-note', !!ot.note_column)}</div>
+            <div class="field" style="margin-top:10px;"><label>প্যাকিং স্লিপ লেআউট</label>
+              <select class="select" id="ot-layout">
+                <option value="split" ${ot.packing_slip_layout === 'split' ? 'selected' : ''}>Split (লেবেল + প্যাকলিস্ট)</option>
+                <option value="standard" ${ot.packing_slip_layout === 'standard' ? 'selected' : ''}>Standard (সাধারণ স্লিপ)</option>
+              </select>
+            </div>
+            <div class="field"><label>দোকানের নাম (ইনভয়েসে)</label><input class="input" id="ot-bname" value="${esc(ot.business_name || '')}"></div>
+            <div class="grid-2">
+              <div class="field"><label>দোকানের ফোন</label><input class="input" id="ot-bphone" value="${esc(ot.business_phone || '')}"></div>
+              <div class="field"><label>ব্র্যান্ড কালার</label><input class="input" type="color" id="ot-color" value="${esc(ot.brand_color || '#0b2a78')}" style="height:40px;padding:4px;"></div>
+            </div>
+            <button class="btn-primary-full" id="btn-save-ot">সেভ করুন ✓</button>
+          </div>
+          ${(ot.custom_statuses || []).length > 0 ? `<div class="card" style="margin:0;"><div class="card-title">কাস্টম অর্ডার স্ট্যাটাস (${ot.custom_statuses.length})</div><div style="display:flex;flex-wrap:wrap;gap:6px;">${ot.custom_statuses.map(s => `<span style="background:${esc(s.color)};color:#fff;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;">${esc(s.label)}</span>`).join('')}</div></div>` : ''}
+        </div></div>`;
+    }
+
+    if (state.toolSub === 'site_health') {
+      const sh = td.siteHealth || {};
+      const errs = sh.recent_errors || [];
+      return `<div class="detail-view-anim"><div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;"><div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">🩺 সাইট হেলথ, এরর ও প্রিভিউ</div></div></div></div>
+        <div class="page-body">
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">👁️ লাইভ প্রিভিউ ও কুইক ফিক্স</div>
+            <div class="grid-2" style="margin-bottom:8px;">
+              <button class="btn-primary-full" data-open-track="${esc(sh.site_url || state.boot.site_url)}" style="height:40px;font-size:13px;">👁️ লাইভ সাইট প্রিভিউ</button>
+              <button class="btn-send-sm soft" data-open-track="${esc(sh.admin_url || (state.boot.site_url + '/wp-admin/'))}" style="height:40px;font-size:13px;">⚙️ WP ড্যাশবোর্ড</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+              <button class="btn-send-sm soft" data-site-fix="clear_cache">🧹 ক্যাশ ক্লিয়ার</button>
+              <button class="btn-send-sm soft" data-site-fix="flush_permalinks">🔗 পার্মালিংক</button>
+              <button class="btn-send-sm soft" data-site-fix="clear_debug_log">🗑️ লগ ক্লিয়ার</button>
+            </div>
+          </div>
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">সার্ভার ও সিস্টেম স্ট্যাটাস</div>
+            <div class="line-row"><span>WordPress / WooCommerce</span><strong>WP ${esc(sh.wp_version || '—')} · WC ${esc(sh.wc_version || '—')}</strong></div>
+            <div class="line-row"><span>SS Business Pro / PHP</span><strong>v${esc(sh.ssbp_version || '—')} · PHP ${esc(sh.php_version || '—')}</strong></div>
+            <div class="line-row"><span>Memory Limit / SSL</span><strong>${esc(sh.memory_limit || '—')} · ${sh.ssl ? '🔒 HTTPS ✓' : '⚠️ HTTP'}</strong></div>
+            ${sh.ai_health ? `<div class="line-row"><span>AI হেলথ স্কোর</span><strong style="color:${sh.ai_health.score >= 80 ? '#10b981' : '#f59e0b'};">${sh.ai_health.score}/100 (${esc(sh.ai_health.label)})</strong></div>` : ''}
+          </div>
+          <div class="card" style="margin:0;">
+            <div class="card-title">⚠️ সাম্প্রতিক এরর লগ (${errs.length})</div>
+            ${errs.length === 0 ? '<div style="font-size:13px;color:#10b981;font-weight:600;">✅ কোনো সাম্প্রতিক এরর পাওয়া যায়নি!</div>' : `<div style="max-height:240px;overflow-y:auto;font-family:monospace;font-size:11px;background:var(--card-soft);padding:8px;border-radius:8px;">${errs.map(e => `<div style="padding:4px 0;border-bottom:1px solid var(--border);word-break:break-word;">${esc(typeof e === 'string' ? e : (e.msg || JSON.stringify(e)))}</div>`).join('')}</div>`}
+          </div>
+        </div></div>`;
+    }
+
     // Main Organized Control Center Grid
     return `
-      <div class="hero-header" style="padding-bottom:20px;">
+      <div class="hero-header ${heroTimeClass()}" style="padding-bottom:20px;">
         <div class="hero-greeting">${esc(u.role_label)}</div>
         <div class="hero-shop">${esc(u.name)}</div>
         <div style="font-size:12px;opacity:0.84;margin-top:2px;">${esc(state.boot.site_url)} · SSBP v${esc(state.boot.ssbp_version)}</div>
       </div>
       <div class="page-body">
-        <div style="font-size:12px;font-weight:700;color:var(--muted);margin:0 0 8px 2px;">SS Business Pro কন্ট্রোল</div>
+        <div style="font-size:12px;font-weight:700;color:var(--muted);margin:0 0 8px 2px;">SS Business Pro সম্পূর্ণ কন্ট্রোল সেন্টার</div>
         <div class="tools-grid">
-          ${u.can_profit ? `<div class="tool-tile" data-tsub="license"><div class="tool-ico" style="background:rgba(16,185,129,0.15);">🔑</div><div class="tool-name">লাইসেন্স পেজ</div><div class="tool-desc">প্ল্যান ও মেয়াদ দেখুন</div></div>` : ''}
-          ${u.can_profit ? `<div class="tool-tile" data-tsub="meta"><div class="tool-ico" style="background:rgba(37,99,235,0.15);">📣</div><div class="tool-name">Meta / TikTok</div><div class="tool-desc">Pixel ও CAPI সেটিংস</div></div>` : ''}
+          ${u.can_profit ? `<div class="tool-tile" data-tsub="site_health"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">🩺</div><div class="tool-name">সাইট হেলথ ও প্রিভিউ</div><div class="tool-desc">এরর লগ, ক্যাশ ও লাইভ প্রিভিউ</div></div>` : ''}
+          ${u.can_profit ? `<div class="tool-tile" data-tsub="courier_cfg"><div class="tool-ico" style="background:rgba(37,99,235,0.15);">🚚</div><div class="tool-name">কুরিয়ার ও স্লিপ</div><div class="tool-desc">API ও A4 স্লিপ সংখ্যা</div></div>` : ''}
+          ${u.can_profit ? `<div class="tool-tile" data-tsub="order_tools"><div class="tool-ico" style="background:rgba(99,102,241,0.15);">📋</div><div class="tool-name">অর্ডার টুলস</div><div class="tool-desc">ইনভয়েস, কালার ও স্ট্যাটাস</div></div>` : ''}
           ${u.can_profit ? `<div class="tool-tile" data-tsub="ai"><div class="tool-ico" style="background:rgba(168,85,247,0.15);">🤖</div><div class="tool-name">AI Advisor</div><div class="tool-desc">প্রশ্ন ও API সেটআপ</div></div>` : ''}
+          ${u.can_profit ? `<div class="tool-tile" data-tsub="meta"><div class="tool-ico" style="background:rgba(37,99,235,0.15);">📣</div><div class="tool-name">Meta / TikTok</div><div class="tool-desc">Pixel ও CAPI সেটিংস</div></div>` : ''}
           ${u.can_profit ? `<div class="tool-tile" data-tsub="fraud_cfg"><div class="tool-ico" style="background:rgba(245,158,11,0.15);">🛡️</div><div class="tool-name">ফ্রড প্রটেকশন</div><div class="tool-desc">ফোন ও ডুপ্লিকেট নিয়ম</div></div>` : ''}
           <div class="tool-tile" data-tsub="fraud"><div class="tool-ico" style="background:rgba(99,102,241,0.15);">🔎</div><div class="tool-name">ফ্রড চেকার</div><div class="tool-desc">Steadfast লাইভ স্কোর</div></div>
           <div class="tool-tile" data-tsub="blocked"><div class="tool-ico" style="background:rgba(239,68,68,0.15);">🚫</div><div class="tool-name">ব্লকড কাস্টমার</div><div class="tool-desc">নম্বর ব্লক ও আনব্লক</div></div>
           <div class="tool-tile" data-tsub="low_stock"><div class="tool-ico" style="background:rgba(234,88,12,0.15);">⚠️</div><div class="tool-name">লো স্টক অ্যালার্ট</div><div class="tool-desc">কম ও শেষ স্টক</div></div>
+          ${u.can_profit ? `<div class="tool-tile" data-tsub="license"><div class="tool-ico" style="background:rgba(16,185,129,0.15);">🔑</div><div class="tool-name">লাইসেন্স পেজ</div><div class="tool-desc">রিনিউ, পরিবর্তন ও মেয়াদ</div></div>` : ''}
           ${u.can_profit ? `<div class="tool-tile" data-tsub="plugins"><div class="tool-ico" style="background:rgba(14,165,233,0.15);">🔌</div><div class="tool-name">প্লাগইন ম্যানেজার</div><div class="tool-desc">Active / Deactive করুন</div></div>` : ''}
-          <div class="tool-tile" id="btn-open-notifs-2"><div class="tool-ico" style="background:rgba(236,72,153,0.15);">🔔</div><div class="tool-name">সাউন্ড ও অ্যালার্ট</div><div class="tool-desc">কাস্টম সাউন্ড ও সেটিংস</div></div>
+          <div class="tool-tile" id="btn-open-notifs-2"><div class="tool-ico" style="background:rgba(236,72,153,0.15);">🔔</div><div class="tool-name">সাউন্ড ও অ্যালার্ট</div><div class="tool-desc">রিয়েল-টাইম সাউন্ড ও টেস্ট</div></div>
           <div class="tool-tile" id="btn-toggle-theme-2"><div class="tool-ico" style="background:rgba(249,115,22,0.15);">${state.theme === 'dark' ? '☀️' : '🌙'}</div><div class="tool-name">${state.theme === 'dark' ? 'লাইট থিম' : 'ডার্ক থিম'}</div><div class="tool-desc">১ ট্যাপে থিম বদলান</div></div>
         </div>
         <div class="card" style="margin:0;padding:6px 14px;">
@@ -1026,8 +1173,20 @@
             <div class="line-row"><span>🛒 নতুন অর্ডার (Processing)</span>${swHtml('', !!ap.newOrder, 'data-apref="newOrder"')}</div>
             <div class="line-row"><span>🚚 কুরিয়ার ডেলিভারি / রিটার্ন</span>${swHtml('', !!ap.courier, 'data-apref="courier"')}</div>
             <div class="line-row"><span>💬 অসম্পূর্ণ অর্ডার</span>${swHtml('', !!ap.incomplete, 'data-apref="incomplete"')}</div>
-            <div class="line-row"><span>🔋 ব্যাটারি-সেফ ব্যাকগ্রাউন্ড মনিটর (ঐচ্ছিক)</span>${swHtml('sw-live-mon', !!state.liveMonitorOn)}</div>
+            <div class="line-row"><span>⚡ রিয়েল-টাইম ব্যাকগ্রাউন্ড মনিটর (১৫ সে.)</span>${swHtml('sw-live-mon', !!state.liveMonitorOn)}</div>
           </div>
+          ${(() => {
+            let diag = null;
+            try { if (window.SSBPNative && window.SSBPNative.getNotifDiagnostics) diag = JSON.parse(window.SSBPNative.getNotifDiagnostics()); } catch (_) {}
+            if (!diag) return '';
+            return `<div class="card" style="margin:0;">
+              <div class="card-title">🩺 রিয়েল-টাইম নোটিফিকেশন স্ট্যাটাস</div>
+              <div class="line-row"><span>নোটিফিকেশন অনুমতি</span><strong style="color:${diag.notifGranted ? '#10b981' : '#ef4444'};">${diag.notifGranted ? '✅ চালু' : '❌ বন্ধ'}</strong></div>
+              <div class="line-row"><span>ব্যাটারি ব্যাকগ্রাউন্ড অনুমতি</span><strong style="color:${diag.batteryIgnored ? '#10b981' : '#f59e0b'};">${diag.batteryIgnored ? '✅ Unrestricted' : '⚠️ Restricted'}</strong></div>
+              <div class="line-row"><span>সর্বশেষ চেক করা অর্ডার</span><strong>#${diag.lastOrderId || state.lastOid || '—'}</strong></div>
+              ${!diag.batteryIgnored ? `<button class="btn-send-sm" id="btn-fix-battery" style="width:100%;margin-top:8px;">🔋 ব্যাকগ্রাউন্ড Unrestricted করুন (রিয়েল-টাইমের জন্য)</button>` : ''}
+            </div>`;
+          })()}
         ` : (filtered.length === 0 ? `<div class="empty-state">কোনো নোটিফিকেশন নেই।<br><br><button class="btn-send-sm" data-ntab="settings">⚙️ সাউন্ড সেটিংস</button></div>` : filtered.map(n => `<div class="order-card" ${n.orderId ? `data-open-order="${n.orderId}"` : 'style="cursor:default;"'}><div class="oc-top" style="margin-bottom:4px;"><div style="font-weight:700;font-size:14px;">${esc(n.title)}</div><span style="font-size:11px;color:var(--muted);">${esc(n.time)}</span></div><div style="font-size:13px;color:var(--muted);">${esc(n.body)}</div></div>`).join(''))}
       </div></div>`;
   }
@@ -1183,12 +1342,23 @@
 
   async function doPrint(ids, type) {
     try {
-      const res = await api(`/orders/print?ids=${encodeURIComponent(ids.join(','))}&type=${encodeURIComponent(type)}`);
-      if (window.SSBPNative && window.SSBPNative.printHtml) {
-        window.SSBPNative.printHtml(res.html, `SSBP-${type}-${ids[0]}`);
-      } else {
-        const w = window.open('', '_blank');
-        if (w) { w.document.write(res.html); w.document.close(); }
+      const reqType = (type === 'slip' && ids.length > 1) ? 'bulk_slip' : type;
+      const res = await api(`/orders/print?ids=${encodeURIComponent(ids.join(','))}&type=${encodeURIComponent(reqType)}`);
+      if (res.print_url) {
+        if (window.SSBPNative && window.SSBPNative.printUrl) {
+          window.SSBPNative.printUrl(res.print_url, `SSBP-${reqType}-${ids[0]}`);
+        } else if (window.SSBPNative && window.SSBPNative.openExternal) {
+          window.SSBPNative.openExternal(res.print_url);
+        } else {
+          window.open(res.print_url, '_blank');
+        }
+      } else if (res.html) {
+        if (window.SSBPNative && window.SSBPNative.printHtml) {
+          window.SSBPNative.printHtml(res.html, `SSBP-${reqType}-${ids[0]}`);
+        } else {
+          const w = window.open('', '_blank');
+          if (w) { w.document.write(res.html); w.document.close(); }
+        }
       }
     } catch (e) { toast(e.message); }
   }
@@ -1214,8 +1384,12 @@
         if (lpTriggered) { lpTriggered = false; return; }
         if (e.target.closest('button') || e.target.closest('input')) return;
         if (state.bulkMode) {
-          if (state.selectedIds.includes(oid)) state.selectedIds = state.selectedIds.filter(x => x !== oid);
-          else state.selectedIds.push(oid);
+          if (state.selectedIds.includes(oid)) {
+            state.selectedIds = state.selectedIds.filter(x => x !== oid);
+            if (state.selectedIds.length === 0) state.bulkMode = false;
+          } else {
+            state.selectedIds.push(oid);
+          }
           render();
           return;
         }
@@ -1226,7 +1400,10 @@
       e.stopPropagation();
       const id = Number(cb.dataset.bulkChk);
       if (cb.checked) { if (!state.selectedIds.includes(id)) state.selectedIds.push(id); }
-      else state.selectedIds = state.selectedIds.filter(x => x !== id);
+      else {
+        state.selectedIds = state.selectedIds.filter(x => x !== id);
+        if (state.selectedIds.length === 0) state.bulkMode = false;
+      }
       render();
     });
     ROOT.querySelectorAll('[data-restore-order]').forEach(b => b.onclick = async e => {
@@ -1295,8 +1472,16 @@
 
     // Bulk Mode & Actions
     if (g('btn-toggle-bulk')) g('btn-toggle-bulk').onclick = () => { state.bulkMode = !state.bulkMode; state.selectedIds = []; render(); };
+    if (g('btn-trash-select-all')) g('btn-trash-select-all').onclick = () => {
+      const d = state.cache.orders[ordersKey()] || { orders: [] };
+      const allIds = (d.orders || []).map(o => Number(o.id)).filter(Boolean);
+      if (allIds.length === 0) return;
+      state.bulkMode = true;
+      state.selectedIds = allIds;
+      render();
+    };
     if (g('btn-bulk-status')) g('btn-bulk-status').onclick = () => { state.modal = 'bulk_status'; render(); };
-    if (g('btn-bulk-print')) g('btn-bulk-print').onclick = () => doPrint(state.selectedIds, 'slip');
+    if (g('btn-bulk-print')) g('btn-bulk-print').onclick = () => doPrint(state.selectedIds, 'bulk_slip');
     if (g('btn-bulk-restore')) g('btn-bulk-restore').onclick = async () => {
       try { await api('/orders/bulk', { method: 'POST', body: { ids: state.selectedIds, action: 'restore' } }); state.selectedIds = []; state.bulkMode = false; toast('অর্ডার রিস্টোর হয়েছে ✓'); render(); refreshOrdersBackground(false); }
       catch (e) { toast(e.message); }
@@ -1343,7 +1528,10 @@
     if (g('sw-live-mon')) g('sw-live-mon').onchange = e => {
       state.liveMonitorOn = !!e.target.checked;
       if (window.SSBPNative && window.SSBPNative.setLiveMonitor) window.SSBPNative.setLiveMonitor(state.liveMonitorOn);
-      toast(state.liveMonitorOn ? 'ব্যাকগ্রাউন্ড মনিটর চালু' : 'ব্যাকগ্রাউন্ড মনিটর বন্ধ (ব্যাটারি সেফ)');
+      toast(state.liveMonitorOn ? 'রিয়েল-টাইম মনিটর চালু (১৫ সে.)' : 'ব্যাকগ্রাউন্ড মনিটর বন্ধ');
+    };
+    if (g('btn-fix-battery')) g('btn-fix-battery').onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.requestBatteryIgnore) window.SSBPNative.requestBatteryIgnore();
     };
     ROOT.querySelectorAll('[data-apref]').forEach(inp => inp.onchange = () => {
       const k = inp.dataset.apref; state.alertPrefs[k] = !!inp.checked;
@@ -1470,11 +1658,13 @@
         render();
         const inp = g('ai-msg-input'); if (inp) inp.value = msg;
         const btn2 = g('btn-ai-parse');
-        if (state.boot && state.boot.has_ai) {
+        if (state.boot && (state.boot.has_real_ai || state.boot.has_ai)) {
           if (btn2) btn2.textContent = '২য় ধাপ: Real AI (Gemini/GPT/Claude) যাচাই হচ্ছে...';
           const r2 = await api('/ai/parse', { method: 'POST', body: { message: msg, stage: 'ai' } });
           applyParsed(r2);
-          toast(r2.ai_used ? 'SSBP + Real AI দিয়ে ফর্ম যাচাই ও পূরণ হয়েছে ✓' : 'SSBP এক্সট্র্যাক্ট সম্পন্ন ✓');
+          if (r2.ai_used) toast('SSBP + Real AI দিয়ে ফর্ম যাচাই ও পূরণ হয়েছে ✓');
+          else if (r2.ai_error) toast('AI নোট: ' + r2.ai_error);
+          else toast('SSBP লোকাল এক্সট্র্যাক্ট সম্পন্ন ✓');
           render();
         } else {
           toast('SSBP লোকাল এক্সট্র্যাক্ট সম্পন্ন ✓');
@@ -1523,16 +1713,23 @@
     };
     ROOT.querySelectorAll('[data-del-ed-old-gal]').forEach(b => b.onclick = () => { state.editProductData.gallery.splice(Number(b.dataset.delEdOldGal), 1); render(); });
     ROOT.querySelectorAll('[data-del-ed-new-gal]').forEach(b => b.onclick = () => { state.editProductData.gallery_base64.splice(Number(b.dataset.delEdNewGal), 1); render(); });
+    ROOT.querySelectorAll('[data-ev-reg]').forEach(i => i.oninput = () => { if (state.editProductData && state.editProductData.variations) state.editProductData.variations[i.dataset.evReg].regular_price = i.value; });
+    ROOT.querySelectorAll('[data-ev-sale]').forEach(i => i.oninput = () => { if (state.editProductData && state.editProductData.variations) state.editProductData.variations[i.dataset.evSale].sale_price = i.value; });
+    ROOT.querySelectorAll('[data-ev-stk]').forEach(i => i.oninput = () => { if (state.editProductData && state.editProductData.variations) state.editProductData.variations[i.dataset.evStk].stock_quantity = i.value; });
     if (g('btn-save-edit-product') && state.editProductData) g('btn-save-edit-product').onclick = async () => {
       const btn = g('btn-save-edit-product'), ep = state.editProductData;
       btn.disabled = true; btn.textContent = 'সেভ হচ্ছে...';
       try {
         await api(`/products/${ep.id}`, { method: 'POST', body: {
           name: (g('ed-name')?.value || '').trim(),
+          sku: (g('ed-sku')?.value || '').trim(),
+          weight: (g('ed-weight')?.value || '').trim(),
           regular_price: g('ed-reg')?.value || '',
           sale_price: g('ed-sale')?.value || '',
           cost_price: g('ed-cost')?.value || '',
+          manage_stock: !!g('ed-manage-stock')?.checked,
           stock_quantity: g('ed-stock')?.value || '',
+          stock_status: g('ed-stock-st')?.value || 'instock',
           category_id: g('ed-cat')?.value || '',
           status: g('ed-status')?.value || 'publish',
           short_description: g('ed-short')?.value || '',
@@ -1540,6 +1737,7 @@
           image_base64: ep.image_base64 || '',
           keep_gallery_ids: (ep.gallery || []).map(x => x.id),
           gallery_base64: ep.gallery_base64 || [],
+          variations: ep.type === 'variable' ? (ep.variations || []) : undefined,
         } });
         toast('পণ্য আপডেট হয়েছে ✓');
         state.productSub = 'list'; state.editProductData = null; render(); refreshProductsBackground(false);
@@ -1562,7 +1760,11 @@
         toast('নতুন পণ্য পাবলিশ হয়েছে ✓'); state.productSub = 'list'; render(); refreshProductsBackground(false);
       } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'পণ্য পাবলিশ করুন ✓'; }
     };
-    if (g('btn-prod-search')) g('btn-prod-search').onclick = () => { state.productSearch = g('input-prod-search')?.value || ''; refreshProductsBackground(false); };
+    if (g('btn-prod-search')) g('btn-prod-search').onclick = () => { state.productSearch = g('input-prod-search')?.value || ''; state.productPage = 1; refreshProductsBackground(false); };
+    ROOT.querySelectorAll('[data-ppage]').forEach(b => b.onclick = () => {
+      const p = Number(b.dataset.ppage); if (p < 1) return;
+      state.productPage = p; render(); window.scrollTo(0, 0); refreshProductsBackground(false);
+    });
     ROOT.querySelectorAll('[data-prod-save]').forEach(b => b.onclick = async () => { const id = b.dataset.prodSave; try { await api(`/products/${id}`, { method: 'POST', body: { regular_price: g(`pr-price-${id}`)?.value, stock_quantity: g(`pr-stock-${id}`)?.value } }); toast('আপডেট ✓'); refreshProductsBackground(true); } catch (e) { toast(e.message); } });
     ROOT.querySelectorAll('[data-prod-toggle]').forEach(b => b.onclick = async () => { try { await api(`/products/${b.dataset.prodToggle}`, { method: 'POST', body: { status: b.dataset.status } }); toast('আপডেট ✓'); refreshProductsBackground(true); } catch (e) { toast(e.message); } });
 
@@ -1579,9 +1781,42 @@
         else if (state.toolSub === 'meta') { state.toolData.meta = await api('/ssbp/meta'); render(); }
         else if (state.toolSub === 'ai') { state.toolData.ai = await api('/ssbp/ai'); render(); }
         else if (state.toolSub === 'fraud_cfg') { state.toolData.fraudCfg = await api('/ssbp/fraud-settings'); render(); }
+        else if (state.toolSub === 'courier_cfg') { state.toolData.courierCfg = await api('/ssbp/courier-settings'); render(); }
+        else if (state.toolSub === 'order_tools') { state.toolData.orderTools = await api('/ssbp/order-tools'); render(); }
+        else if (state.toolSub === 'site_health') { state.toolData.siteHealth = await api('/ssbp/site-health'); render(); }
         else if (state.toolSub === 'plugins') { const r = await api('/wp/plugins'); state.toolData.plugins = r.plugins || []; render(); }
         else if (state.toolSub === 'low_stock') { state.cache.lowStock = await api('/low-stock'); saveCache(); render(); }
         else if (state.toolSub === 'blocked') { const r = await api('/blocked'); state.cache.blocked = r.items || []; saveCache(); render(); }
+      } catch (e) { toast(e.message); }
+    });
+
+    if (g('btn-save-cc')) g('btn-save-cc').onclick = async () => {
+      try {
+        await api('/ssbp/courier-settings', { method: 'POST', body: {
+          steadfast_enabled: !!g('cc-sf')?.checked, pathao_enabled: !!g('cc-pt')?.checked,
+          redx_enabled: !!g('cc-rx')?.checked, auto_status: !!g('cc-auto')?.checked,
+          slips_per_page: g('cc-spp')?.value || '6',
+          steadfast_api_key: g('cc-sf-key')?.value || '', steadfast_secret_key: g('cc-sf-sec')?.value || '',
+        } });
+        toast('কুরিয়ার ও স্লিপ সেটিংস সেভ হয়েছে ✓');
+      } catch (e) { toast(e.message); }
+    };
+    if (g('btn-save-ot')) g('btn-save-ot').onclick = async () => {
+      try {
+        await api('/ssbp/order-tools', { method: 'POST', body: {
+          invoice_enabled: !!g('ot-inv')?.checked, note_column: !!g('ot-note')?.checked,
+          packing_slip_layout: g('ot-layout')?.value || 'split',
+          business_name: g('ot-bname')?.value || '', business_phone: g('ot-bphone')?.value || '',
+          brand_color: g('ot-color')?.value || '#0b2a78',
+        } });
+        toast('অর্ডার টুলস সেটিংস সেভ হয়েছে ✓');
+      } catch (e) { toast(e.message); }
+    };
+    ROOT.querySelectorAll('[data-site-fix]').forEach(b => b.onclick = async () => {
+      try {
+        const r = await api('/ssbp/site-fix', { method: 'POST', body: { action: b.dataset.siteFix } });
+        toast(r.message || 'সম্পন্ন ✓');
+        state.toolData.siteHealth = await api('/ssbp/site-health'); render();
       } catch (e) { toast(e.message); }
     });
 

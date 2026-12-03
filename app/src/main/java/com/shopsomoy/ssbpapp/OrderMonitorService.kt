@@ -30,7 +30,7 @@ class OrderMonitorService : Service() {
             executor.execute {
                 OrderPollWorker.pollOnce(applicationContext)
             }
-            handler.postDelayed(this, 45_000L)
+            handler.postDelayed(this, 15_000L)
         }
     }
 
@@ -112,7 +112,7 @@ class OrderMonitorService : Service() {
 
         fun start(ctx: Context) {
             val prefs = ctx.getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("live_monitor_on", false)) return
+            if (!prefs.getBoolean("live_monitor_on", true)) return
             val site = prefs.getString("site_url", "") ?: ""
             val tok = prefs.getString("token", "") ?: ""
             if (site.isEmpty() || tok.isEmpty()) return

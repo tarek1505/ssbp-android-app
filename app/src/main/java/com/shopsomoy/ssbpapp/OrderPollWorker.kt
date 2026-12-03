@@ -27,7 +27,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
 
     companion object {
         const val PREFS_NAME = "ssbp_app_prefs_v3"
-        const val CHANNEL_ID = "ssbp_alerts_v5_realtime"
+        const val CHANNEL_ID = "ssbp_alerts_v6_realtime"
 
         @Volatile
         private var activePlayer: MediaPlayer? = null
@@ -41,31 +41,61 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             val onOrder   = prefs.getBoolean("alert_new_order", true)
             val onInc     = prefs.getBoolean("alert_incomplete", false)
             val onCourier = prefs.getBoolean("alert_courier", false)
-            val lastOid   = prefs.getInt("last_order_id", 0)
+            var lastOid   = prefs.getInt("last_order_id", 0)
             val lastIncId = prefs.getInt("last_inc_id", 0)
 
             try {
-                val url = URL("$siteUrl/wp-json/ssbp-app/v1/alerts/poll")
+                val url = URL("$siteUrl/wp-json/ssbp-app/v1/alerts/poll?_t=${System.currentTimeMillis()}")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
+                conn.useCaches = false
+                conn.setRequestProperty("Cache-Control", "no-cache")
                 conn.setRequestProperty("X-SSBP-Token", token)
                 conn.setRequestProperty("Authorization", "Bearer $token")
 
                 if (conn.responseCode == 200) {
                     val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val lo = json.optJSONObject("latest_order")
-                    if (lo != null) {
+                    prefs.edit().putLong("last_poll_ms", System.currentTimeMillis()).apply()
+
+                    val rec = json.optJSONArray("recent_orders")
+                    val lo  = json.optJSONObject("latest_order")
+                    var maxSeen = lastOid
+
+                    if (rec != null && rec.length() > 0) {
+                        val newestId = rec.getJSONObject(0).optInt("id", 0)
+                        if (lastOid == 0 && newestId > 0) {
+                            prefs.edit().putInt("last_order_id", newestId).apply()
+                            lastOid = newestId
+                            maxSeen = newestId
+                        } else if (onOrder && lastOid > 0) {
+                            for (i in rec.length() - 1 downTo 0) {
+                                val item = rec.getJSONObject(i)
+                                val oid = item.optInt("id", 0)
+                                if (oid > lastOid) {
+                                    showOrderNotification(
+                                        ctx,
+                                        "🎉 নতুন অর্ডার #$oid",
+                                        "${item.optString("customer", "কাস্টমার")} — ৳${item.optInt("total", 0)}",
+                                        "order"
+                                    )
+                                    if (oid > maxSeen) maxSeen = oid
+                                }
+                            }
+                            if (maxSeen > lastOid) prefs.edit().putInt("last_order_id", maxSeen).apply()
+                        }
+                    } else if (lo != null) {
                         val oid = lo.optInt("id", 0)
                         if (onOrder && lastOid > 0 && oid > lastOid) {
                             showOrderNotification(
                                 ctx,
                                 "🎉 নতুন অর্ডার #$oid",
-                                "${lo.optString("customer", "কাস্টমার")} — ৳${lo.optInt("total", 0)}"
+                                "${lo.optString("customer", "কাস্টমার")} — ৳${lo.optInt("total", 0)}",
+                                "order"
                             )
                         }
-                        if (oid > 0 && oid != lastOid) prefs.edit().putInt("last_order_id", oid).apply()
+                        if (oid > maxSeen) prefs.edit().putInt("last_order_id", oid).apply()
                     }
                     val li = json.optJSONObject("latest_incomplete")
                     if (li != null) {
@@ -74,7 +104,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                             showOrderNotification(
                                 ctx,
                                 "💬 নতুন অসম্পূর্ণ অর্ডার #$iid",
-                                "${li.optString("customer", "কাস্টমার")} (${li.optString("phone", "")})"
+                                "${li.optString("customer", "কাস্টমার")} (${li.optString("phone", "")})",
+                                "order"
                             )
                         }
                         if (iid > 0 && iid != lastIncId) prefs.edit().putInt("last_inc_id", iid).apply()
@@ -90,7 +121,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                                     showOrderNotification(
                                         ctx,
                                         "🚚 কুরিয়ার আপডেট #${first.optInt("id")}",
-                                        "${first.optString("customer")} — ${first.optString("status")}"
+                                        "${first.optString("customer")} — ${first.optString("status")}",
+                                        "courier"
                                     )
                                 }
                                 prefs.edit().putString("seen_courier_keys", "$seen|$key".takeLast(400)).apply()
@@ -129,7 +161,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                         .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
-                    val defaultUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.chime_cash_1}")
+                    val defaultUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.chime_cash_2}")
                     val ch = NotificationChannel(CHANNEL_ID, "SS Business Pro রিয়েল-টাইম অ্যালার্ট", NotificationManager.IMPORTANCE_HIGH).apply {
                         description = "নতুন অর্ডার ও কুরিয়ার নোটিফিকেশন (ক্যাশ সাউন্ডসহ)"
                         enableVibration(true)
@@ -222,7 +254,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setSound(selectedSoundUri(ctx))
+                .setSound(selectedSoundUri(ctx, eventType))
                 .setVibrate(longArrayOf(0, 260, 110, 260))
                 .setAutoCancel(true)
                 .setContentIntent(pi)
