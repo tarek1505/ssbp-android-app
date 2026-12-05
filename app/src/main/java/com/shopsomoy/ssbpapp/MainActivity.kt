@@ -351,7 +351,7 @@ class MainActivity : AppCompatActivity() {
             val obj = JSONObject()
             obj.put("notifGranted", notifOk)
             obj.put("batteryIgnored", batOk)
-            obj.put("liveMonitorOn", prefs.getBoolean("live_monitor_on", true))
+            obj.put("liveMonitorOn", prefs.getBoolean("live_monitor_on", false))
             obj.put("lastOrderId", prefs.getInt("last_order_id", 0))
             obj.put("lastPollMs", prefs.getLong("last_poll_ms", 0L))
             return obj.toString()
@@ -402,7 +402,25 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getLiveMonitor(): Boolean {
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            return prefs.getBoolean("live_monitor_on", true)
+            return prefs.getBoolean("live_monitor_on", false)
+        }
+
+        @JavascriptInterface
+        fun downloadImage(url: String, title: String) {
+            runOnUiThread {
+                try {
+                    val req = android.app.DownloadManager.Request(Uri.parse(url))
+                        .setTitle(title.ifEmpty { "SSBP-Product.jpg" })
+                        .setDescription("ছবি ডাউনলোড হচ্ছে...")
+                        .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "SSBP_${System.currentTimeMillis()}.jpg")
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                    dm.enqueue(req)
+                    Toast.makeText(this@MainActivity, "ছবি সেভ হচ্ছে (Downloads) ✓", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
+                }
+            }
         }
 
         @JavascriptInterface
