@@ -820,7 +820,7 @@
             }).join('')}${o.courier.timeline.is_problem ? `<div class="tl-step problem"><div class="tl-dot">!</div><div class="tl-text">${esc(o.courier.timeline.problem_label)}</div></div>` : ''}</div>` : ''}` : ''}
         </div>` : (isIncOrCanc ? `<div class="card"><div class="oc-notice-inline ${isInc ? 'oc-notice-warn' : 'oc-notice-danger'}"><span>${isInc ? '⏳ অসম্পূর্ণ অর্ডার — কুরিয়ারে পাঠাতে আগে আসল অর্ডারে রূপান্তর করুন।' : '🚫 বাতিল অর্ডার — কুরিয়ারে পাঠানো যাবে না।'}</span></div></div>` : '')}
 
-      <!-- 3. Fraud & Courier Check Card: BOTH Steadfast + BD Courier + Breakdown Dropdown -->
+      <!-- 3. Fraud & Courier Check Card: BOTH Steadfast + BD Courier + Customer Phone + Breakdown Dropdown -->
       <div class="card">
         <div class="card-title"><span>🛡️ কুরিয়ার ও ফ্রড চেক</span>
           <div style="display:flex;gap:5px;">
@@ -828,6 +828,7 @@
             <button class="btn-send-sm soft" id="btn-check-bdcourier" data-phone="${esc(o.phone)}" style="font-size:11.5px;padding:5px 8px;">↻ BD Courier</button>
           </div>
         </div>
+        <div style="font-size:12.5px;font-weight:700;color:var(--accent);margin:-4px 0 8px;">📱 কাস্টমার নম্বর: ${esc(o.phone || 'ফোন নেই')}</div>
         <div class="fraud-row">
           <div class="fraud-ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="23" fill="none" stroke="var(--border)" stroke-width="6"/>${sfRate !== null && sfRate !== undefined ? `<circle cx="29" cy="29" r="23" fill="none" stroke="${ringColor}" stroke-width="6" stroke-dasharray="${dash} ${circ}"/>` : ''}</svg><div class="fraud-ring-val" style="color:${sfRate !== null && sfRate !== undefined ? ringColor : 'var(--muted)'}">${sfRate !== null && sfRate !== undefined ? sfRate + '%' : 'নতুন'}</div></div>
           <div class="fraud-desc">
@@ -1723,7 +1724,13 @@
         refreshOrdersBackground(true);
       } catch (err) { toast(err.message); }
     });
-    ROOT.querySelectorAll('[data-convert]').forEach(b => b.onclick = async e => { e.stopPropagation(); try { await api(`/orders/${b.dataset.convert}/convert`, { method: 'POST' }); toast('রূপান্তর হয়েছে ✓'); refreshOrdersBackground(true); } catch (err) { toast(err.message); } });
+    ROOT.querySelectorAll('[data-convert]').forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      try {
+        const ord = await api(`/orders/${b.dataset.convert}`);
+        openConvertOrderForm(ord);
+      } catch (err) { toast(err.message); }
+    });
     ROOT.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
       const p = Number(b.dataset.page);
       if (p < 1) return;
@@ -1916,7 +1923,7 @@
         toast((res.api_notes && res.api_notes.bdcourier) ? res.api_notes.bdcourier : 'BD Courier স্কোর আপডেট ✓');
       } catch (e) { toast(e.message); }
     };
-    if (g('btn-detail-convert')) g('btn-detail-convert').onclick = async () => { try { const r = await api(`/orders/${state.detailOrder.id}/convert`, { method: 'POST' }); state.detailOrder = r.order; toast('রূপান্তর হয়েছে ✓'); render(); } catch (e) { toast(e.message); } };
+    if (g('btn-detail-convert') && state.detailOrder) g('btn-detail-convert').onclick = () => { openConvertOrderForm(state.detailOrder); };
     if (g('btn-refresh-courier')) g('btn-refresh-courier').onclick = async () => { try { const r = await api(`/orders/${state.detailOrder.id}/courier-refresh`, { method: 'POST' }); state.detailOrder = r.order; toast('আপডেট হয়েছে ✓'); render(); } catch (e) { toast(e.message); } };
     if (g('btn-detail-menu')) g('btn-detail-menu').onclick = () => { state.modal = 'detail_menu'; render(); };
     if (g('btn-open-edit')) g('btn-open-edit').onclick = () => openEditModal();
@@ -2023,7 +2030,11 @@
         applyParsed(r1, false);
         state.aiHasUnmatched = !!r1.has_unmatched;
         state.aiStep = 2;
-        if (state.boot && (state.boot.has_real_ai || state.boot.has_ai)) {
+        if (r1.local_sure) {
+          state.aiBannerDone = true;
+          state.aiBannerMsg = '✓ মেসেজ থেকে সব তথ্য ও পণ্য নিশ্চিতভাবে মেলানো হয়েছে — একবার দেখে নিন।';
+          render();
+        } else if (r1.ai_pending) {
           state.aiBannerMsg = '🤖 AI পণ্য ও দাম মিলিয়ে দেখছে... ফর্মে কাজ চালিয়ে যান — আপনি যা বদলাবেন, AI তা বদলাবে না।';
           state.aiBannerDone = false;
           render();
@@ -2035,12 +2046,12 @@
             state.aiBannerDone = !!r2.ai_used;
             state.aiBannerMsg = r2.ai_used
               ? '✓ AI মিলিয়ে দিয়েছে — একবার দেখে নিন।'
-              : (r2.ai_error ? `⚠️ AI নোট: ${r2.ai_error}` : '✓ মেসেজ থেকে ফর্ম ভরা হয়েছে — একবার দেখে নিন।');
+              : (r2.ai_error ? `⚠️ ${r2.ai_error}` : '✓ মেসেজ থেকে ফর্ম ভরা হয়েছে — একবার দেখে নিন।');
             render();
           }).catch(() => {});
         } else {
           state.aiBannerDone = true;
-          state.aiBannerMsg = '✓ মেসেজ থেকে ফর্ম ভরা হয়েছে — একবার মিলিয়ে নিন।';
+          state.aiBannerMsg = r1.ai_error ? `⚠️ ${r1.ai_error}` : '✓ মেসেজ থেকে ফর্ম ভরা হয়েছে — একবার মিলিয়ে নিন।';
           render();
         }
       } catch (e) { toast(e.message); render(); }
@@ -2249,6 +2260,39 @@
       bootApp();
     };
     if (g('btn-logout-app')) g('btn-logout-app').onclick = async () => { try { await api('/auth/logout', { method: 'POST' }); } catch (_) {} saveSession(null); state.boot = null; renderLogin(); };
+  }
+
+  function openConvertOrderForm(o) {
+    if (!o) return;
+    state.modal = 'new_order';
+    state.newOrderMode = 'manual';
+    state.aiStep = 2;
+    state.aiBannerDone = true;
+    state.aiHasUnmatched = false;
+    state.aiBannerMsg = `⏳ অসম্পূর্ণ অর্ডার #${o.id} থেকে তথ্য লোড হয়েছে — সব যাচাই করে অর্ডার তৈরি করুন।`;
+    state.aiEditedFields = {};
+    state.formFraudMenuOpen = false;
+    state.ajaxProducts = [];
+    state.ajaxProdQuery = '';
+    state.formFraudRes = o.fraud || null;
+    state.formDraft = {
+      convert_from_id: o.id,
+      customer_name: o.customer_name || '',
+      phone: o.phone || '',
+      address: o.address || '',
+      shipping: Number(o.shipping_total || state.appSettings.defaultShipDhaka || 70),
+      discount: Number(o.discount_total || 0),
+      status: 'processing',
+      note: o.note || o.customer_note || '',
+      items: (o.items || []).map(it => ({
+        product_id: Number(it.product_id || 0),
+        name: it.name || 'পণ্য',
+        qty: Math.max(1, Number(it.qty || 1)),
+        unit_price: Number(it.unit_price || 0),
+        image: it.image || '',
+      })),
+    };
+    render();
   }
 
   function openEditModal() {

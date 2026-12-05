@@ -265,28 +265,92 @@ class MainActivity : AppCompatActivity() {
         fun printUrl(url: String, jobName: String) {
             runOnUiThread {
                 try {
-                    val pwv = WebView(this@MainActivity)
+                    val dlg = android.app.Dialog(this@MainActivity, android.R.style.Theme_DeviceDefault_Light_NoActionBar_Fullscreen)
+                    val root = android.widget.LinearLayout(this@MainActivity).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+
+                    val bar = android.widget.LinearLayout(this@MainActivity).apply {
+                        orientation = android.widget.LinearLayout.HORIZONTAL
+                        setBackgroundColor(Color.parseColor("#0b2a78"))
+                        setPadding(24, 24, 24, 24)
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                    }
+
+                    val titleTv = android.widget.TextView(this@MainActivity).apply {
+                        text = "🖨️ প্রিন্ট প্রিভিউ"
+                        setTextColor(Color.WHITE)
+                        textSize = 16f
+                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+
+                    val pwv = WebView(this@MainActivity).apply {
+                        layoutParams = android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                        )
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        webViewClient = WebViewClient()
+                    }
                     printWebView = pwv
-                    pwv.settings.javaScriptEnabled = true
-                    pwv.settings.domStorageEnabled = true
-                    pwv.settings.useWideViewPort = true
-                    pwv.settings.loadWithOverviewMode = true
-                    pwv.webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, loadedUrl: String) {
-                            view.postDelayed({
-                                try {
-                                    val pm = getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
-                                    val adapter = view.createPrintDocumentAdapter(jobName.ifEmpty { "SSBP-Print" })
-                                    pm.print(jobName.ifEmpty { "SSBP-Print" }, adapter, android.print.PrintAttributes.Builder()
-                                        .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
-                                        .build())
-                                } catch (_: Exception) {}
-                            }, 800)
+
+                    val btnPrint = android.widget.Button(this@MainActivity).apply {
+                        text = "🖨️ প্রিন্ট / PDF"
+                        setBackgroundColor(Color.parseColor("#10b981"))
+                        setTextColor(Color.WHITE)
+                        setPadding(28, 12, 28, 12)
+                        setOnClickListener {
+                            try {
+                                val pm = getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+                                val adapter = pwv.createPrintDocumentAdapter(jobName.ifEmpty { "SSBP-Print" })
+                                pm.print(jobName.ifEmpty { "SSBP-Print" }, adapter, android.print.PrintAttributes.Builder()
+                                    .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
+                                    .build())
+                            } catch (_: Exception) {
+                                Toast.makeText(this@MainActivity, "প্রিন্ট শুরু করা যায়নি", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
+
+                    val btnBrowser = android.widget.Button(this@MainActivity).apply {
+                        text = "🌐 ব্রাউজার"
+                        setBackgroundColor(Color.parseColor("#1e40af"))
+                        setTextColor(Color.WHITE)
+                        setPadding(22, 12, 22, 12)
+                        setOnClickListener {
+                            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
+                        }
+                    }
+
+                    val btnClose = android.widget.Button(this@MainActivity).apply {
+                        text = "✕"
+                        setBackgroundColor(Color.parseColor("#dc2626"))
+                        setTextColor(Color.WHITE)
+                        setPadding(22, 12, 22, 12)
+                        setOnClickListener { dlg.dismiss() }
+                    }
+
+                    bar.addView(titleTv)
+                    bar.addView(btnPrint)
+                    bar.addView(btnBrowser)
+                    bar.addView(btnClose)
+                    root.addView(bar)
+                    root.addView(pwv)
+                    dlg.setContentView(root)
+                    dlg.setOnDismissListener { printWebView = null }
+                    dlg.show()
                     pwv.loadUrl(url)
                 } catch (_: Exception) {
-                    Toast.makeText(this@MainActivity, "প্রিন্ট শুরু করা যায়নি", Toast.LENGTH_SHORT).show()
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
                 }
             }
         }
