@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var printWebView: WebView? = null
 
     private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -265,6 +266,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 try {
                     val pwv = WebView(this@MainActivity)
+                    printWebView = pwv
                     pwv.settings.javaScriptEnabled = true
                     pwv.settings.domStorageEnabled = true
                     pwv.settings.useWideViewPort = true
@@ -279,12 +281,29 @@ class MainActivity : AppCompatActivity() {
                                         .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
                                         .build())
                                 } catch (_: Exception) {}
-                            }, 650)
+                            }, 800)
                         }
                     }
                     pwv.loadUrl(url)
                 } catch (_: Exception) {
                     Toast.makeText(this@MainActivity, "প্রিন্ট শুরু করা যায়নি", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openMonitorChannelSettings() {
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val intent = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                            putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, OrderMonitorService.MONITOR_CHANNEL_ID)
+                        }
+                        startActivity(intent)
+                    }
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "App Notification Settings থেকে লাইভ মনিটর চ্যানেল লুকাতে পারবেন।", Toast.LENGTH_LONG).show()
                 }
             }
         }
