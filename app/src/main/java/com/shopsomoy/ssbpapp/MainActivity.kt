@@ -470,6 +470,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun copyImageToClipboard(url: String) {
+            Thread {
+                try {
+                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 10000
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    conn.disconnect()
+                    val file = java.io.File(cacheDir, "ssbp_clip_img.jpg")
+                    file.writeBytes(bytes)
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+                    runOnUiThread {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newUri(contentResolver, "Product Image", uri))
+                        Toast.makeText(this@MainActivity, "ছবি ক্লিপবোর্ডে কপি হয়েছে ✓", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (_: Exception) {
+                    runOnUiThread {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Image URL", url))
+                        Toast.makeText(this@MainActivity, "ছবির লিংক কপি হয়েছে ✓", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
         fun downloadImage(url: String, title: String) {
             runOnUiThread {
                 try {
