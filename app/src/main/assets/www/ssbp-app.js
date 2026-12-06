@@ -192,7 +192,7 @@
       { key: 'confirm', title: '✅ নতুন অর্ডার কনফার্মেশন', text: `আসসালামু আলাইকুম ${cname},\n${shop}-এ আপনার অর্ডার #${o.id} (${firstProd} — মোট ${tot}) সফলভাবে রিসিভ হয়েছে।\n📍 ঠিকানা: ${o.address || '—'}\n\nঅর্ডারটি কনফার্ম করতে অনুগ্রহ করে "Yes" রিপ্লাই দিন। ধন্যবাদ!` },
       { key: 'courier_no_ans', title: '📞 Courier ফোনে পায়নি', text: `আসসালামু আলাইকুম ${cname},\nআপনার অর্ডার #${o.id} (${firstProd}) ডেলিভারি দিতে আমাদের ডেলিভারি ম্যান আপনাকে ফোন করেছিলেন, কিন্তু যোগাযোগ করা যায়নি।\n\nঅনুগ্রহ করে ফোনটি খোলা রাখুন, অথবা এখানে আপনার সুবিধাজনক সময় জানান।` },
       { key: 'delay', title: '🚚 Delivery দেরি হচ্ছে', text: `প্রিয় ${cname},\nআপনার অর্ডার #${o.id}-এর ডেলিভারিতে কিছুটা দেরি হচ্ছে, এজন্য আমরা আন্তরিকভাবে দুঃখিত।\n\nপণ্যটি খুব শীঘ্রই আপনার কাছে পৌঁছে যাবে। সাথে থাকার জন্য ধন্যবাদ!` },
-      { key: 'dispatched', title: '📦 পার্সেল ডিসপ্যাচ ও ট্র্যাকিং', text: `আসসালামু আলাইকুম ${cname},\nআপনার অর্ডার #${o.id} কুরিয়ারে পাঠানো হয়েছে।${cid ? `\n📦 পার্সেল আইডি: ${cid}` : ''}${pubTrackUrl ? `\n🔗 লাইভ ট্র্যাক করুন: ${pubTrackUrl}` : ''}\n\nধন্যবাদ — ${shop}\n🌐 ${site}` },
+      { key: 'dispatched', title: '📦 পার্সেল ডিসপ্যাচ', text: `আসসালামু আলাইকুম ${cname},\nআপনার অর্ডার #${o.id} (${firstProd}) কুরিয়ারে${o.courier && o.courier.provider ? ` (${String(o.courier.provider).toUpperCase()})` : ''} পাঠানো হয়েছে।${cid ? `\n📦 পার্সেল আইডি: ${cid}` : ''}\n\nডেলিভারি ম্যান পৌঁছানোর আগে আপনাকে কল করবেন — অনুগ্রহ করে ফোনটি খোলা রাখুন।\nধন্যবাদ — ${shop}\n🌐 ${site}` },
       { key: 'exchange', title: '🔄 Exchange অনুরোধ', text: `প্রিয় ${cname},\nআপনার অর্ডার #${o.id}-এর পণ্য পরিবর্তনের (Exchange) অনুরোধটি আমরা পেয়েছি।\n\nআমাদের টিম শীঘ্রই আপনার সাথে যোগাযোগ করে পরবর্তী ধাপ জানিয়ে দেবে।` },
       { key: 'thanks', title: '🙏 Delivery-র পর ধন্যবাদ', text: `আসসালামু আলাইকুম ${cname},\nআপনার অর্ডার #${o.id} সফলভাবে ডেলিভারি হয়েছে। ${shop} থেকে কেনাকাটা করার জন্য আন্তরিক ধন্যবাদ!\n\nপণ্য নিয়ে কোনো প্রশ্ন বা সহায়তা লাগলে এখানেই মেসেজ করবেন।\n🌐 ${site}` },
       { key: 'review', title: '⭐ Review চাওয়া (চ্যাটেই রিপ্লাই)', text: `আসসালামু আলাইকুম ${cname},\nআপনার অর্ডার #${o.id} (${firstProd}) কেমন লেগেছে?\n\nএই মেসেজের রিপ্লাইতেই আমাদের একটু জানিয়ে দিন — আপনার একটি ছোট মতামত আমাদের সেবা আরও ভালো করতে সাহায্য করবে।\n\nআরও নতুন পণ্য দেখতে ভিজিট করুন: ${site}` },
@@ -625,7 +625,7 @@
     } else if (o.has_courier && o.courier) {
       const cid = o.courier.consignment_id || o.courier.tracking_code || 'ট্র্যাক';
       courierBox = `<button class="ctrl-track-box" data-open-track="${esc(o.courier.tracking_url || '')}">📦 ${esc(cid)} ↗</button>
-        <button class="icon-mini-btn ${o.packed ? 'packed' : ''}" title="${o.packed ? 'প্যাকিং সম্পন্ন ✓' : 'বড় করে দেখুন ও প্যাকিং মার্ক'}" data-eye-track="${o.id}" data-eye-cid="${esc(cid)}" data-eye-prov="${esc(o.courier.provider || '')}" data-eye-url="${esc(o.courier.tracking_url || '')}" data-eye-packed="${o.packed ? '1' : '0'}" data-eye-pnote="${esc(o.packing_note || '')}">${o.packed ? '✓👁️' : '👁️'}</button>`;
+        <button class="icon-mini-btn ${o.packed ? 'packed' : ''}" title="${o.packed ? 'প্যাকিং সম্পন্ন ✓' : 'বড় করে দেখুন ও প্যাকিং মার্ক'}" data-eye-track="${o.id}" data-eye-cid="${esc(cid)}" data-eye-prov="${esc(o.courier.provider || '')}" data-eye-url="${esc(o.courier.tracking_url || '')}" data-eye-packed="${o.packed ? '1' : '0'}" data-eye-pnote="${esc(o.packing_note || '')}">👁️</button>`;
     } else if (canEdit && o.status !== 'completed') {
       courierBox = `<button class="ctrl-courier-btn" data-open-courier-pick="${o.id}">🚚 কুরিয়ার ▾</button>`;
     }
@@ -825,7 +825,7 @@
                 <div><div style="font-size:11px;color:var(--muted);">ট্র্যাকিং নম্বর (ট্যাপ করে ট্র্যাক করুন)</div><div class="big-track-num">${esc(o.courier.consignment_id || o.courier.tracking_code)}</div></div>
                 <span style="font-size:20px;font-weight:700;color:#059669;">↗</span>
               </div>
-              <button class="icon-mini-btn ${o.packed ? 'packed' : ''}" style="width:52px;height:auto;font-size:18px;border-radius:12px;" title="বড় করে দেখুন ও প্যাকিং মার্ক" data-eye-track="${o.id}" data-eye-cid="${esc(o.courier.consignment_id || o.courier.tracking_code || '')}" data-eye-prov="${esc(o.courier.provider || '')}" data-eye-url="${esc(o.courier.tracking_url || '')}" data-eye-packed="${o.packed ? '1' : '0'}" data-eye-pnote="${esc(o.packing_note || '')}">${o.packed ? '✓👁️' : '👁️'}</button>
+              <button class="icon-mini-btn ${o.packed ? 'packed' : ''}" style="width:52px;height:auto;font-size:18px;border-radius:12px;" title="বড় করে দেখুন ও প্যাকিং মার্ক" data-eye-track="${o.id}" data-eye-cid="${esc(o.courier.consignment_id || o.courier.tracking_code || '')}" data-eye-prov="${esc(o.courier.provider || '')}" data-eye-url="${esc(o.courier.tracking_url || '')}" data-eye-packed="${o.packed ? '1' : '0'}" data-eye-pnote="${esc(o.packing_note || '')}">👁️</button>
             </div>
             ${o.packed ? `<div style="font-size:12px;color:#059669;font-weight:700;margin:4px 0;">✅ প্যাকিং সম্পন্ন${o.packing_note ? ` · নোট: ${esc(o.packing_note)}` : ''}</div>` : ''}
             ${o.courier.timeline ? `
@@ -1123,25 +1123,26 @@
         'রিটার্ন রেট কমানোর ৩টি উপায় বলো',
         'কোন পণ্যগুলো সবচেয়ে ভালো চলছে?',
         'অ্যাড বাজেট কীভাবে বাড়ালে লাভ বেশি হবে?',
+        'ফেক অর্ডার ও ফ্রড কমানোর উপায় বলো',
+        'অসম্পূর্ণ অর্ডার রিকভারির সেরা কৌশল কী?',
       ];
-      return `<div class="detail-view-anim">
-        <div class="detail-header" style="padding-bottom:14px;"><div class="detail-topbar" style="margin-bottom:0;">
+      const fmtAi = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      return `<div class="ai-chat-screen">
+        <div class="detail-header ai-chat-header"><div class="detail-topbar" style="margin-bottom:0;">
           <div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">🤖 SSBP AI Advisor</div></div>
           ${state.aiChat.length > 0 ? `<button class="status-chip" id="btn-ai-clear" style="font-size:11.5px !important;padding:5px 10px !important;">নতুন চ্যাট</button>` : ''}
         </div></div>
-        <div class="ai-chat-wrap">
-          <div class="ai-chat-log" id="ai-chat-log">
-            ${state.aiChat.length === 0 ? `
-              <div class="ai-bubble bot">👋 আসসালামু আলাইকুম! আমি আপনার দোকানের <strong>SS Business Pro AI Advisor</strong>।\nআপনার দোকানের আসল অর্ডার, লাভ, রিটার্ন ও স্টক দেখে আমি পরামর্শ দিতে পারি — নিচের যেকোনো প্রশ্ন ট্যাপ করুন বা নিজে লিখুন।</div>
-            ` : state.aiChat.map(m => `<div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">${esc(m.text)}</div>`).join('')}
-          </div>
-          <div class="ai-quick-chips">
-            ${quickPrompts.map(qp => `<button class="ai-qchip" data-ai-qchip="${esc(qp)}">✨ ${esc(qp)}</button>`).join('')}
-          </div>
-          <div class="ai-chat-bar">
-            <textarea class="textarea" id="ai-ask-q" rows="1" placeholder="দোকান সম্পর্কে যেকোনো প্রশ্ন লিখুন..." style="flex:1;min-height:42px;max-height:100px;margin:0;"></textarea>
-            <button class="btn-send-sm" id="btn-ai-ask" style="height:42px;padding:0 16px;border-radius:12px;">পাঠান ➤</button>
-          </div>
+        <div class="ai-chat-log" id="ai-chat-log">
+          ${state.aiChat.length === 0 ? `
+            <div class="ai-bubble bot">👋 আসসালামু আলাইকুম! আমি আপনার দোকানের <strong>SS Business Pro AI Advisor</strong>।\nআপনার দোকানের আসল অর্ডার, লাভ, রিটার্ন ও স্টক দেখে আমি পরামর্শ দিতে পারি — নিচের যেকোনো প্রশ্ন ট্যাপ করুন বা নিজে লিখুন।</div>
+          ` : state.aiChat.map(m => `<div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">${fmtAi(m.text)}</div>`).join('')}
+        </div>
+        <div class="ai-quick-chips">
+          ${quickPrompts.map(qp => `<button class="ai-qchip" data-ai-qchip="${esc(qp)}">✨ ${esc(qp)}</button>`).join('')}
+        </div>
+        <div class="ai-chat-bar">
+          <textarea class="textarea" id="ai-ask-q" rows="1" placeholder="দোকান সম্পর্কে যেকোনো প্রশ্ন লিখুন..." style="flex:1;min-height:42px;max-height:100px;margin:0;"></textarea>
+          <button class="btn-send-sm" id="btn-ai-ask" style="height:42px;padding:0 16px;border-radius:12px;">পাঠান ➤</button>
         </div>
       </div>`;
     }
@@ -1347,7 +1348,6 @@
           <div class="tool-tile" data-tsub="fraud"><div class="tool-ico" style="background:rgba(99,102,241,0.16);">🔎</div><div class="tool-name">ফ্রড চেকার</div><div class="tool-desc">Steadfast লাইভ স্কোর</div></div>
           <div class="tool-tile" data-tsub="low_stock"><div class="tool-ico" style="background:rgba(234,88,12,0.16);">⚠️</div><div class="tool-name">লো স্টক অ্যালার্ট</div><div class="tool-desc">ট্যাপ করেই স্টক এডিট</div></div>
           <div class="tool-tile" data-tsub="blocked"><div class="tool-ico" style="background:rgba(239,68,68,0.16);">🚫</div><div class="tool-name">ব্লকড কাস্টমার</div><div class="tool-desc">নম্বর ব্লক ও আনব্লক</div></div>
-          <div class="tool-tile" id="btn-copy-daily-rpt"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">📈</div><div class="tool-name">আজকের রিপোর্ট</div><div class="tool-desc">১ ট্যাপে WhatsApp রিপোর্ট কপি</div></div>
           <div class="tool-tile" id="btn-open-notifs-2"><div class="tool-ico" style="background:rgba(236,72,153,0.16);">🔔</div><div class="tool-name">সাউন্ড ও অ্যালার্ট</div><div class="tool-desc">রিয়েল-টাইম সাউন্ড ও টেস্ট</div></div>
           <div class="tool-tile" data-tsub="app_settings"><div class="tool-ico" style="background:rgba(14,165,233,0.16);">⚙️</div><div class="tool-name">অ্যাপ সেটিংস</div><div class="tool-desc">কার্ড ক্রম, থিম ও ডেলিভারি</div></div>
           ${u.can_profit ? `<div class="tool-tile" data-tsub="license"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">🔑</div><div class="tool-name">লাইসেন্স পেজ</div><div class="tool-desc">রিনিউ, পরিবর্তন ও মেয়াদ</div></div>` : ''}
@@ -1626,7 +1626,7 @@
   }
 
   function renderBottomNav() {
-    if (state.detailOrder || state.nav === 'notifs') return '';
+    if (state.detailOrder || state.nav === 'notifs' || (state.nav === 'tools' && state.toolSub === 'ai')) return '';
     const canProfit = state.boot && state.boot.user && state.boot.user.can_profit;
     return `<nav class="bottom-nav">
       <button class="nav-item ${state.nav === 'home' ? 'active' : ''}" data-nav="home"><span class="nav-ico">🏠</span><span>হোম</span></button>
@@ -2335,12 +2335,13 @@
     const runAiChat = async (question) => {
       const q = (question || '').trim();
       if (!q) return toast('প্রশ্ন লিখুন');
+      const hist = state.aiChat.slice(-6).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
       state.aiChat.push({ role: 'user', text: q });
       state.aiChat.push({ role: 'bot', text: '⏳ AI উত্তর তৈরি করছে...' });
       render();
       const logEl = g('ai-chat-log'); if (logEl) logEl.scrollTop = logEl.scrollHeight;
       try {
-        const r = await api('/ssbp/ai/ask', { method: 'POST', body: { question: q }, silent: true });
+        const r = await api('/ssbp/ai/ask', { method: 'POST', body: { question: q, history: hist }, silent: true });
         state.aiChat[state.aiChat.length - 1] = { role: 'bot', text: r.answer || 'উত্তর পাওয়া যায়নি।' };
       } catch (e) {
         state.aiChat[state.aiChat.length - 1] = { role: 'bot', text: '⚠️ ' + e.message };
@@ -2349,6 +2350,7 @@
       const logEl2 = g('ai-chat-log'); if (logEl2) logEl2.scrollTop = logEl2.scrollHeight;
     };
     if (g('btn-ai-ask')) g('btn-ai-ask').onclick = () => runAiChat(g('ai-ask-q')?.value || '');
+    if (g('ai-ask-q')) g('ai-ask-q').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runAiChat(g('ai-ask-q').value); } };
     ROOT.querySelectorAll('[data-ai-qchip]').forEach(c => c.onclick = () => runAiChat(c.dataset.aiQchip));
     if (g('btn-ai-clear')) g('btn-ai-clear').onclick = () => { state.aiChat = []; render(); };
     if (g('btn-save-fc')) g('btn-save-fc').onclick = async () => { try { await api('/ssbp/fraud-settings', { method: 'POST', body: { phone_11_digit: !!g('fc-11')?.checked, dup_restrict: !!g('fc-dup')?.checked, dup_hours: Number(g('fc-hrs')?.value || 24) } }); toast('ফ্রড সেটিংস সেভ ✓'); } catch (e) { toast(e.message); } };
@@ -2374,24 +2376,6 @@
       localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(state.appSettings));
       render();
     });
-    if (g('btn-copy-daily-rpt')) g('btn-copy-daily-rpt').onclick = async () => {
-      try {
-        const d = state.cache.orders[ordersKey()] || { today_stats: {} };
-        const st = d.today_stats || {};
-        let pr = state.cache.profit && state.cache.profit.today;
-        if (!pr && state.boot.user.can_profit) { pr = await api('/profit?range=today', { silent: true }); }
-        const txt = `📊 ${state.boot.shop_name} — আজকের রিপোর্ট\n`
-          + `======================\n`
-          + `🛒 মোট পার্সেল: ${st.total_parcels || 0}টি (${fmtTk(st.total_amount || 0)})\n`
-          + `📦 পাঠাতে বাকি: ${st.pending_send || 0} · কুরিয়ারে: ${st.in_courier || 0} · ডেলিভারি: ${st.delivered || 0}\n`
-          + `👁️ আজকের ভিজিটর: ${st.today_visitors || 0} জন · অসম্পূর্ণ: ${st.incomplete || 0}টি\n`
-          + (pr ? `💰 পাকা লাভ: ${fmtTk(pr.final_profit || 0)} · অ্যাড খরচ: ${fmtTk(pr.ad_cost || 0)}\n` : '')
-          + `======================`;
-        if (window.SSBPNative && window.SSBPNative.copyText) window.SSBPNative.copyText(txt);
-        else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
-        toast('আজকের বিজনেস রিপোর্ট কপি হয়েছে ✓');
-      } catch (e) { toast(e.message); }
-    };
     if (g('set-dark-theme')) g('set-dark-theme').onchange = e => { applyTheme(e.target.checked ? 'dark' : 'light'); };
     if (g('btn-save-app-settings')) g('btn-save-app-settings').onclick = () => {
       state.appSettings = Object.assign({}, state.appSettings, {
