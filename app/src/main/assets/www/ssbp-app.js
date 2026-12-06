@@ -1118,31 +1118,41 @@
     }
 
     if (state.toolSub === 'ai') {
+      const a = td.ai || {};
+      const provNames = { gemini: 'Google Gemini', openai: 'ChatGPT (OpenAI)', anthropic: 'Claude (Anthropic)', none: 'বন্ধ' };
+      const provLabel = provNames[a.provider] || 'AI';
       const quickPrompts = [
+        'এই সপ্তাহে লাভ কম কেন?',
+        'রিটার্ন কমাতে আমার কী কী করা উচিত?',
+        'কোন প্রোডাক্টে অ্যাড বাজেট বাড়াব?',
+        'আগামী ৭ দিনের জন্য একটা অ্যাড টেস্ট প্ল্যান দাও',
+        'ঈদ/উৎসবের জন্য কী অফার দেওয়া যায়?',
         'আজকের ব্যবসার সারাংশ দাও',
-        'রিটার্ন রেট কমানোর ৩টি উপায় বলো',
-        'কোন পণ্যগুলো সবচেয়ে ভালো চলছে?',
-        'অ্যাড বাজেট কীভাবে বাড়ালে লাভ বেশি হবে?',
-        'ফেক অর্ডার ও ফ্রড কমানোর উপায় বলো',
-        'অসম্পূর্ণ অর্ডার রিকভারির সেরা কৌশল কী?',
       ];
       const fmtAi = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
       return `<div class="ai-chat-screen">
         <div class="detail-header ai-chat-header"><div class="detail-topbar" style="margin-bottom:0;">
-          <div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">🤖 SSBP AI Advisor</div></div>
-          ${state.aiChat.length > 0 ? `<button class="status-chip" id="btn-ai-clear" style="font-size:11.5px !important;padding:5px 10px !important;">নতুন চ্যাট</button>` : ''}
+          <div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button>
+            <div><div class="detail-id">🤖 দোকানকে প্রশ্ন করুন</div><div style="font-size:11px;opacity:0.86;">${a.enabled ? `✅ ${esc(provLabel)}${a.model ? ` · ${esc(a.model)}` : ''}` : '⚠️ AI API সেট করা নেই'}</div></div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${state.aiChat.length > 0 ? `<button class="status-chip" id="btn-ai-clear" style="font-size:11px !important;padding:5px 9px !important;">নতুন</button>` : ''}
+            <button class="icon-circle-btn" data-tsub="app_settings" title="AI API সেটিংস">⚙️</button>
+          </div>
         </div></div>
         <div class="ai-chat-log" id="ai-chat-log">
-          ${state.aiChat.length === 0 ? `
-            <div class="ai-bubble bot">👋 আসসালামু আলাইকুম! আমি আপনার দোকানের <strong>SS Business Pro AI Advisor</strong>।\nআপনার দোকানের আসল অর্ডার, লাভ, রিটার্ন ও স্টক দেখে আমি পরামর্শ দিতে পারি — নিচের যেকোনো প্রশ্ন ট্যাপ করুন বা নিজে লিখুন।</div>
-          ` : state.aiChat.map(m => `<div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">${fmtAi(m.text)}</div>`).join('')}
+          ${a.enabled === false ? `
+            <div class="ai-bubble bot">⚠️ <strong>AI Advisor এখনো চালু করা হয়নি।</strong>\nঅ্যাপ সেটিংসে গিয়ে Google Gemini, ChatGPT বা Claude-এর API Key বসিয়ে চালু করুন।\n\n<button class="btn-send-sm" data-tsub="app_settings" style="margin-top:8px;">⚙️ AI API সেট করুন →</button></div>
+          ` : (state.aiChat.length === 0 ? `
+            <div class="ai-bubble bot">👋 আসসালামু আলাইকুম! আমি আপনার দোকানের <strong>SS Business Pro AI Advisor</strong>।\nআপনার দোকানের সর্বশেষ অর্ডার, লাভ, রিটার্ন ও স্টকের আসল সংখ্যা দেখে আমি উত্তর দিই — নিচের যেকোনো প্রশ্ন ট্যাপ করুন বা নিজে লিখুন।</div>
+          ` : state.aiChat.map(m => `<div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">${fmtAi(m.text)}</div>`).join(''))}
         </div>
         <div class="ai-quick-chips">
           ${quickPrompts.map(qp => `<button class="ai-qchip" data-ai-qchip="${esc(qp)}">✨ ${esc(qp)}</button>`).join('')}
         </div>
         <div class="ai-chat-bar">
-          <textarea class="textarea" id="ai-ask-q" rows="1" placeholder="দোকান সম্পর্কে যেকোনো প্রশ্ন লিখুন..." style="flex:1;min-height:42px;max-height:100px;margin:0;"></textarea>
-          <button class="btn-send-sm" id="btn-ai-ask" style="height:42px;padding:0 16px;border-radius:12px;">পাঠান ➤</button>
+          <textarea class="textarea" id="ai-ask-q" rows="1" placeholder="যেমন: গত সপ্তাহের তুলনায় এই সপ্তাহে কী বদলেছে?" style="flex:1;min-height:42px;max-height:100px;margin:0;"></textarea>
+          <button class="btn-send-sm" id="btn-ai-ask" style="height:42px;padding:0 16px;border-radius:12px;">জিজ্ঞেস ➤</button>
         </div>
       </div>`;
     }
@@ -1191,8 +1201,31 @@
 
     if (state.toolSub === 'app_settings') {
       const as = state.appSettings;
+      const a = td.ai || {};
+      const ks = a.keys_set || {};
       return `<div class="detail-view-anim"><div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;"><div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">⚙️ অ্যাপ সেটিংস</div></div></div></div>
         <div class="page-body">
+          ${u.can_profit ? `<div class="card" style="margin:0 0 12px;">
+            <div class="card-title"><span>🤖 AI API কন্ট্রোল (Gemini / ChatGPT / Claude)</span><span style="font-size:11.5px;font-weight:700;color:${a.enabled ? '#10b981' : '#f59e0b'};">${a.enabled ? '✅ চালু' : '⭕ বন্ধ'}</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:11.5px;">
+              <span class="pill-tag ${ks.gemini ? 'pill-ok' : 'pill-info'}">Gemini ${ks.gemini ? '✓' : '—'}</span>
+              <span class="pill-tag ${ks.openai ? 'pill-ok' : 'pill-info'}">ChatGPT ${ks.openai ? '✓' : '—'}</span>
+              <span class="pill-tag ${ks.anthropic ? 'pill-ok' : 'pill-info'}">Claude ${ks.anthropic ? '✓' : '—'}</span>
+              ${a.enabled ? `<span class="pill-tag pill-info">আজ: ${a.used_today || 0}/${a.daily_limit || 60}</span>` : ''}
+            </div>
+            <div class="field"><label>AI প্রোভাইডার</label><select class="select" id="ai-prov">
+              <option value="none" ${(a.provider || 'none') === 'none' ? 'selected' : ''}>বন্ধ (None)</option>
+              <option value="gemini" ${a.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
+              <option value="openai" ${a.provider === 'openai' ? 'selected' : ''}>OpenAI (ChatGPT)</option>
+              <option value="anthropic" ${a.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
+            </select></div>
+            <div class="field"><label>API Key ${a.key_hint ? `(${esc(a.key_hint)})` : (a.has_key ? '(সেট করা আছে ✓)' : '(সেট নেই)')}</label><input class="input" id="ai-key" placeholder="নতুন API Key বসাতে চাইলে পেস্ট করুন"></div>
+            <div class="field"><label>দৈনিক লিমিট</label><input class="input" type="number" id="ai-lim" value="${a.daily_limit || 60}"></div>
+            <div class="grid-2">
+              <button class="btn-primary-full" id="btn-save-ai" style="height:40px;">AI সেভ করুন ✓</button>
+              <button class="btn-send-sm soft" id="btn-test-ai" style="height:40px;">⚡ API টেস্ট</button>
+            </div>
+          </div>` : ''}
           <div class="card" style="margin:0 0 12px;">
             <div class="card-title">ডিসপ্লে ও স্মার্ট অটোমেশন</div>
             <div class="line-row"><span>🌙 ডার্ক থিম</span>${swHtml('set-dark-theme', state.theme === 'dark')}</div>
@@ -2274,7 +2307,11 @@
       try {
         if (state.toolSub === 'license') { state.toolData.license = await api('/ssbp/license'); render(); }
         else if (state.toolSub === 'meta') { state.toolData.meta = await api('/ssbp/meta'); render(); }
-        else if (state.toolSub === 'ai') { state.toolData.ai = await api('/ssbp/ai'); render(); }
+        else if (state.toolSub === 'ai' || state.toolSub === 'app_settings') {
+          if (state.boot && state.boot.user && state.boot.user.can_profit) {
+            state.toolData.ai = await api('/ssbp/ai', { silent: true }); render();
+          }
+        }
         else if (state.toolSub === 'fraud_cfg') { state.toolData.fraudCfg = await api('/ssbp/fraud-settings'); render(); }
         else if (state.toolSub === 'courier_cfg') { state.toolData.courierCfg = await api('/ssbp/courier-settings'); render(); }
         else if (state.toolSub === 'order_tools') { state.toolData.orderTools = await api('/ssbp/order-tools'); render(); }
@@ -2331,7 +2368,21 @@
       try { await api('/ssbp/license/deactivate', { method: 'POST' }); toast('লাইসেন্স ডিঅ্যাক্টিভ হয়েছে'); bootApp(); } catch (e) { toast(e.message); }
     };
     if (g('btn-save-meta')) g('btn-save-meta').onclick = async () => { try { await api('/ssbp/meta', { method: 'POST', body: { fb_pixel_id: g('m-fb-id')?.value || '', fb_access_token: g('m-fb-tok')?.value || '', tiktok_pixel_id: g('m-tt-id')?.value || '', immediate_purchase: !!g('m-imm')?.checked } }); toast('Meta সেটিংস সেভ ✓'); } catch (e) { toast(e.message); } };
-    if (g('btn-save-ai')) g('btn-save-ai').onclick = async () => { try { await api('/ssbp/ai', { method: 'POST', body: { provider: g('ai-prov')?.value || 'off', api_key: g('ai-key')?.value || '', daily_limit: Number(g('ai-lim')?.value || 60) } }); toast('AI সেটিংস সেভ ✓'); } catch (e) { toast(e.message); } };
+    if (g('btn-save-ai')) g('btn-save-ai').onclick = async () => {
+      try {
+        state.toolData.ai = await api('/ssbp/ai', { method: 'POST', body: { provider: g('ai-prov')?.value || 'none', api_key: g('ai-key')?.value || '', daily_limit: Number(g('ai-lim')?.value || 60) } });
+        toast('AI সেটিংস সেভ হয়েছে ✓');
+        render();
+      } catch (e) { toast(e.message); }
+    };
+    if (g('btn-test-ai')) g('btn-test-ai').onclick = async () => {
+      const btn = g('btn-test-ai'); btn.textContent = 'টেস্ট হচ্ছে...';
+      try {
+        const r = await api('/ssbp/ai/test', { method: 'POST' });
+        toast(r.message || 'AI API সংযোগ সফল ✓');
+      } catch (e) { toast(e.message); }
+      btn.textContent = '⚡ API টেস্ট';
+    };
     const runAiChat = async (question) => {
       const q = (question || '').trim();
       if (!q) return toast('প্রশ্ন লিখুন');
