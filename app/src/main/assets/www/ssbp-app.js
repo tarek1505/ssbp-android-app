@@ -662,7 +662,6 @@
 
     const imgList = (o.items || []).map(it => it.image).filter(Boolean);
     const firstImg = imgList[0] || '';
-    const extraCount = (o.items && o.items.length > 1) ? (o.items.length - 1) : 0;
 
     return `
       <div class="order-card ${tintCls}" data-open-order="${o.id}" style="${isSel ? 'border:2px solid var(--accent);background:rgba(37,99,235,0.08);' : borderCol}">
