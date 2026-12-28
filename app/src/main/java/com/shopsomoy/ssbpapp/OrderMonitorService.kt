@@ -8,31 +8,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Lightweight Foreground Service for REAL-TIME (~12s) new order, incomplete order,
- * and courier status notifications even when the app is minimized or screen is off.
+ * True Real-Time Push Listener (v7.0):
+ * Maintains a single lightweight HTTP streaming push connection to the store's
+ * unique private topic (ntfy.sh/<secret_topic>/json) for 1-2 second instant
+ * New Order notifications + cash sound (same speed as WooCommerce FCM!),
+ * with automatic reconnect and poll catch-up.
  */
 class OrderMonitorService : Service() {
 
-    private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var running = false
-
-    private val pollTask = object : Runnable {
-        override fun run() {
-            if (!running) return
-            executor.execute {
-                OrderPollWorker.pollOnce(applicationContext)
-            }
-            handler.postDelayed(this, 15_000L)
-        }
-    }
+    @Volatile private var activeConn: HttpURLConnection? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -42,7 +38,7 @@ class OrderMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             running = false
-            handler.removeCallbacks(pollTask)
+            try { activeConn?.disconnect() } catch (_: Exception) {}
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -60,8 +56,8 @@ class OrderMonitorService : Service() {
 
         val notif = NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("SS Business Pro লাইভ মনিটর")
-            .setContentText("নতুন অর্ডার ও কুরিয়ার আপডেটের জন্য সক্রিয় আছে")
+            .setContentTitle("SS Business Pro")
+            .setContentText("রিয়েল-টাইম অর্ডার অ্যালার্ট সক্রিয় আছে")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .setSilent(true)
@@ -76,15 +72,88 @@ class OrderMonitorService : Service() {
 
         if (!running) {
             running = true
-            handler.removeCallbacks(pollTask)
-            handler.postDelayed(pollTask, 4_000L)
+            executor.execute { runPushLoop() }
         }
         return START_STICKY
     }
 
+    private fun runPushLoop() {
+        while (running) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val topic = prefs.getString("push_topic", "") ?: ""
+            if (topic.isEmpty()) {
+                // Fallback lightweight poll if topic not synced yet
+                OrderPollWorker.pollOnce(applicationContext)
+                try { Thread.sleep(20_000L) } catch (_: Exception) { break }
+                continue
+            }
+
+            try {
+                // Quick catch-up poll on connect
+                OrderPollWorker.pollOnce(applicationContext)
+
+                val url = URL("https://ntfy.sh/$topic/json")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 0 // Keep persistent push stream open
+                    setRequestProperty("Accept", "application/x-ndjson")
+                }
+                activeConn = conn
+
+                if (conn.responseCode == 200) {
+                    val reader = BufferedReader(InputStreamReader(conn.inputStream))
+                    while (running) {
+                        val line = reader.readLine() ?: break
+                        if (line.isBlank()) continue
+                        handlePushLine(line)
+                    }
+                    try { reader.close() } catch (_: Exception) {}
+                }
+                try { conn.disconnect() } catch (_: Exception) {}
+            } catch (_: Exception) {
+                // Reconnect cleanly after brief pause
+            }
+
+            if (running) {
+                try { Thread.sleep(5_000L) } catch (_: Exception) { break }
+            }
+        }
+    }
+
+    private fun handlePushLine(line: String) {
+        try {
+            val outer = JSONObject(line)
+            if (outer.optString("event") != "message") return
+            val msgStr = outer.optString("message", "")
+            if (msgStr.isEmpty()) return
+            val payload = JSONObject(msgStr)
+            if (payload.optString("event") != "new_order") return
+
+            val oid = payload.optInt("id", 0)
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val onOrder = prefs.getBoolean("alert_new_order", true)
+            val lastOid = prefs.getInt("last_order_id", 0)
+
+            if (oid > 0 && oid > lastOid) {
+                prefs.edit().putInt("last_order_id", oid).putLong("last_poll_ms", System.currentTimeMillis()).apply()
+                if (onOrder) {
+                    val customer = payload.optString("customer", "কাস্টমার")
+                    val total = payload.optInt("total", 0)
+                    OrderPollWorker.showOrderNotification(
+                        applicationContext,
+                        "🎉 নতুন অর্ডার #$oid",
+                        "$customer — ৳$total",
+                        "order"
+                    )
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         running = false
-        handler.removeCallbacks(pollTask)
+        try { activeConn?.disconnect() } catch (_: Exception) {}
         executor.shutdownNow()
         super.onDestroy()
     }
@@ -112,7 +181,7 @@ class OrderMonitorService : Service() {
 
         fun start(ctx: Context) {
             val prefs = ctx.getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("live_monitor_on", false)) return
+            if (!prefs.getBoolean("live_monitor_on", true)) return
             val site = prefs.getString("site_url", "") ?: ""
             val tok = prefs.getString("token", "") ?: ""
             if (site.isEmpty() || tok.isEmpty()) return

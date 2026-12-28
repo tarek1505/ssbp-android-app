@@ -812,3 +812,47 @@ body[data-theme="dark"] .ss-slider { background: #334155; }
   flex-shrink: 0; display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
   background: var(--card); border-top: 1px solid var(--border); align-items: flex-end;
 }
+
+
+/* ===== v7.0 Clean Compact Order Card, Auto-Swap Product Image, Quick Eye & Pro Fraud Card ===== */
+.oc-v7-row { display: flex; gap: 11px; align-items: center; margin-bottom: 9px; }
+.oc-thumb-box {
+  position: relative; width: 54px; height: 54px; border-radius: 12px;
+  overflow: hidden; flex-shrink: 0; background: var(--card-soft);
+  border: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
+}
+.oc-thumb-box img { width: 100%; height: 100%; object-fit: cover; transition: opacity .25s ease; }
+.oc-thumb-plus {
+  position: absolute; bottom: 2px; right: 2px; background: rgba(15, 23, 42, 0.82);
+  color: #fff; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 999px;
+}
+.oc-v7-info { flex: 1; min-width: 0; }
+.oc-v7-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.oc-v7-name-wrap { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.oc-qv-eye {
+  background: rgba(37, 99, 235, 0.12); color: var(--accent); border: 1px solid rgba(37, 99, 235, 0.25);
+  border-radius: 8px; width: 26px; height: 24px; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 13px; cursor: pointer; flex-shrink: 0; padding: 0;
+}
+.oc-qv-eye:active { transform: scale(0.92); }
+.oc-v7-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+
+/* Pro Reorganized Fraud Card */
+.fraud-pro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.fraud-pro-tile {
+  background: var(--card-soft); border: 1px solid var(--border); border-radius: 12px;
+  padding: 10px 11px; text-align: left;
+}
+.fraud-pro-lbl { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
+.fraud-pro-val { font-size: 20px; font-weight: 800; line-height: 1.15; }
+.fraud-pro-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.fraud-risk-pill {
+  font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
+}
+.fraud-risk-ok { background: rgba(16, 185, 129, 0.14); color: #059669; }
+.fraud-risk-warn { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+.fraud-risk-danger { background: rgba(239, 68, 68, 0.15); color: #b91c1c; }
+.fraud-bar-row { margin-bottom: 8px; }
+.fraud-bar-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 3px; }
+.fraud-bar-track { height: 6px; border-radius: 999px; background: var(--card-soft); overflow: hidden; }
+.fraud-bar-fill { height: 100%; border-radius: 999px; }

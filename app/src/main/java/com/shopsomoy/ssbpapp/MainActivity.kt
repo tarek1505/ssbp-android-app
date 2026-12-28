@@ -464,9 +464,23 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun savePushTopic(topic: String) {
+            if (topic.isEmpty()) return
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val prev = prefs.getString("push_topic", "") ?: ""
+            prefs.edit().putString("push_topic", topic).apply()
+            if (prev != topic) {
+                runOnUiThread {
+                    OrderMonitorService.stop(this@MainActivity)
+                    OrderMonitorService.start(this@MainActivity)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun getLiveMonitor(): Boolean {
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            return prefs.getBoolean("live_monitor_on", false)
+            return prefs.getBoolean("live_monitor_on", true)
         }
 
         @JavascriptInterface
