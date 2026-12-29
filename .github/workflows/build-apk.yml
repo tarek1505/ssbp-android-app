@@ -21,7 +21,12 @@ jobs:
       - name: Prepare Release Keystore
         run: |
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | tr -d '\r\n ' | base64 -d > release_in.p12
+            ALIAS=$(keytool -list -keystore release_in.p12 -storepass "${{ secrets.KEYSTORE_PASSWORD || 'ssbp2026pass' }}" 2>/dev/null | grep -i PrivateKeyEntry | head -n1 | cut -d',' -f1 | tr -d ' ')
+            if [ -n "$ALIAS" ] && [ "$ALIAS" != "${{ secrets.KEY_ALIAS || 'ssbpkey' }}" ]; then
+              keytool -changealias -keystore release_in.p12 -storepass "${{ secrets.KEYSTORE_PASSWORD || 'ssbp2026pass' }}" -alias "$ALIAS" -destalias "${{ secrets.KEY_ALIAS || 'ssbpkey' }}"
+            fi
+            mv release_in.p12 release.jks
             echo "✅ Using PERMANENT Release Keystore from GitHub Secrets" >> $GITHUB_STEP_SUMMARY
           else
             keytool -genkey -v -keystore release.jks -alias ssbpkey -keyalg RSA -keysize 2048 -validity 10000 \
