@@ -116,7 +116,9 @@ class MainActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                window.decorView.postDelayed({
+                    try { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (_: Exception) {}
+                }, 650)
             }
         }
 
@@ -195,6 +197,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("fcm_synced", false)) {
+            syncFcmTokenNow()
+        }
         if (::webView.isInitialized) {
             webView.postDelayed({
                 webView.evaluateJavascript("window.onNativeResume && window.onNativeResume();", null)
@@ -451,6 +457,23 @@ class MainActivity : AppCompatActivity() {
         fun getSiteDownAlert(): Boolean {
             return getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean("alert_site_down", true)
+        }
+
+        @JavascriptInterface
+        fun requestNotifPermission() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    try {
+                        val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                        }
+                        startActivity(intent)
+                    } catch (_: Exception) {}
+                }
+            }
         }
 
         @JavascriptInterface
