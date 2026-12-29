@@ -22,10 +22,23 @@ jobs:
         run: |
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
+            echo "✅ Using PERMANENT Release Keystore from GitHub Secrets" >> $GITHUB_STEP_SUMMARY
           else
             keytool -genkey -v -keystore release.jks -alias ssbpkey -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass ssbp2026pass -keypass ssbp2026pass \
               -dname "CN=SS Business Pro, OU=ShopSomoy, O=ShopSomoy, L=Dhaka, S=Dhaka, C=BD"
+            echo "⚠️ Using TEMPORARY Keystore (Add KEYSTORE_BASE64 in GitHub Secrets for permanent signature!)" >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Prepare Firebase google-services.json (Optional)
+        run: |
+          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" ]; then
+            echo "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" | base64 -d > app/google-services.json
+            echo "✅ Firebase FCM google-services.json loaded from GitHub Secrets (<1s zero-battery push active!)" >> $GITHUB_STEP_SUMMARY
+          elif [ -f app/google-services.json ]; then
+            echo "✅ Firebase FCM google-services.json found in repository (<1s zero-battery push active!)" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "ℹ️ Building without google-services.json (Add GOOGLE_SERVICES_JSON_BASE64 secret or app/google-services.json for <1s FCM push)" >> $GITHUB_STEP_SUMMARY
           fi
 
       - name: Setup Gradle
@@ -39,10 +52,17 @@ jobs:
           SSBP_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ssbp2026pass' }}
           SSBP_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'ssbpkey' }}
           SSBP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'ssbp2026pass' }}
-        run: gradle assembleRelease
+        run: gradle assembleRelease --stacktrace
+
+      - name: Print APK SHA-256 Hash (for VirusTotal & Play Protect Appeal)
+        run: |
+          SHA256=$(sha256sum app/build/outputs/apk/release/app-release.apk | awk '{print $1}')
+          echo "### APK SHA-256 Hash" >> $GITHUB_STEP_SUMMARY
+          echo "\`$SHA256\`" >> $GITHUB_STEP_SUMMARY
+          echo "APK_SHA256=$SHA256"
 
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SS-Business-Pro-v3.0-APK
+          name: SS-Business-Pro-v8.0-APK
           path: app/build/outputs/apk/release/app-release.apk
