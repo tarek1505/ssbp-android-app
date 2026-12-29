@@ -814,9 +814,8 @@
             <div class="detail-cphone">${esc(o.phone || 'ফোন নেই')} · <span style="background:rgba(255,255,255,0.2);padding:1px 7px;border-radius:6px;font-size:11px;">🌐 ${esc(o.origin || 'Website')}</span></div>
           </div>
         </div>
-        <div class="detail-meta-strip">
-          ${o.created_date_label ? `<span class="detail-meta-chip">📅 ${esc(o.created_date_label)}</span>` : ''}
-          ${o.payment_method ? `<span class="detail-meta-chip">💳 ${esc(o.payment_method)}</span>` : ''}
+        <div class="detail-sub-row">
+          <span>${o.created_date_label ? `📅 ${esc(o.created_date_label)}` : ''}</span>
           ${canEdit ? `<button type="button" class="detail-pack-pill ${o.packed ? 'packed' : ''}" id="btn-detail-quick-pack">${o.packed ? '📦 Packed ✓' : '⬜ Pack'}</button>` : ''}
         </div>
         <div id="detail-hero-note-slot">${o.note ? `<div class="hero-admin-note">📝 অ্যাডমিন নোট: ${esc(o.note)}</div>` : ''}</div>
@@ -850,7 +849,7 @@
               ${o.subtotal ? `<div class="line-row" style="padding:2px 0;border:none;"><span style="color:var(--muted);">পণ্যের মূল্য</span><span>${fmtTk(o.subtotal)}</span></div>` : ''}
               <div class="line-row" style="padding:2px 0;border:none;"><span style="color:var(--muted);">ডেলিভারি চার্জ</span><span>${fmtTk(o.shipping_total || 0)}</span></div>
               ${Number(o.discount_total || 0) > 0 ? `<div class="line-row" style="padding:2px 0;border:none;color:#10b981;"><span>ছাড় (Discount)</span><span>−${fmtTk(o.discount_total)}</span></div>` : ''}
-              <div class="line-row" style="padding:6px 0 0;border:none;"><strong style="font-size:14px;">সর্বমোট (COD)</strong><strong style="font-size:19px;color:var(--accent);">${fmtTk(o.total)}</strong></div>
+              <div class="line-row" style="padding:6px 0 0;border:none;"><div><strong style="font-size:14px;">সর্বমোট</strong><div style="font-size:11px;color:var(--muted);">💳 ${esc(o.payment_method || 'ক্যাশ অন ডেলিভারি')}</div></div><strong style="font-size:19px;color:var(--accent);">${fmtTk(o.total)}</strong></div>
             </div>
           </div>`,
 
@@ -1285,10 +1284,9 @@
           </div>
 
           <div class="card" style="margin:0 0 12px;">
-            <div class="card-title">🔔 রিয়েল-টাইম পুশ ও সাইট অ্যালার্ট</div>
-            <div class="line-row"><span>⚡ ইনস্ট্যান্ট FCM পুশ (০% ব্যাটারি খরচ)</span><strong style="color:${diag.fcmReady ? '#10b981' : '#f59e0b'};">${diag.fcmReady ? '✅ সক্রিয়' : '⚙️ সেটআপ বাকি'}</strong></div>
+            <div class="card-title">🔔 নোটিফিকেশন ও সাইট অ্যালার্ট</div>
             <div class="line-row"><span>🚨 সাইট ডাউন / সার্ভার এরর অ্যালার্ট</span>${swHtml('sw-site-down', siteDownOn)}</div>
-            <button class="btn-send-sm soft" id="btn-open-notifs-3" style="width:100%;height:40px;margin-top:8px;">🔊 সাউন্ড ও নোটিফিকেশন কন্ট্রোল →</button>
+            <button class="btn-send-sm soft" id="btn-open-notifs-3" style="width:100%;height:40px;margin-top:8px;">🔊 সাউন্ড ও নোটিফিকেশন সেটিংস →</button>
           </div>
 
           <div class="card" style="margin:0 0 12px;">
@@ -1451,6 +1449,7 @@
           <div class="tool-tile" data-tsub="app_settings"><div class="tool-ico" style="background:rgba(14,165,233,0.16);">⚙️</div><div class="tool-name">অ্যাপ সেটিংস</div><div class="tool-desc">কার্ড ক্রম, থিম ও ডেলিভারি</div></div>
           ${u.can_profit ? `<div class="tool-tile" data-tsub="license"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">🔑</div><div class="tool-name">লাইসেন্স পেজ</div><div class="tool-desc">রিনিউ, পরিবর্তন ও মেয়াদ</div></div>` : ''}
           ${u.can_profit ? `<div class="tool-tile" data-tsub="plugins"><div class="tool-ico" style="background:rgba(37,99,235,0.16);">🔌</div><div class="tool-name">প্লাগইন ম্যানেজার</div><div class="tool-desc">Active / Deactive করুন</div></div>` : ''}
+          ${u.can_edit ? `<div class="tool-tile" data-inapp-url="${esc(state.boot.site_url + '/wp-admin/')}" data-inapp-title="WP ড্যাশবোর্ড"><div class="tool-ico" style="background:rgba(59,130,246,0.16);">🖥️</div><div class="tool-name">WP ড্যাশবোর্ড</div><div class="tool-desc">অ্যাপের ভেতরেই অ্যাডমিন</div></div>` : ''}
           <div class="tool-tile" data-open-track="${esc(state.boot.site_url)}"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">👁️</div><div class="tool-name">লাইভ স্টোর</div><div class="tool-desc">ওয়েবসাইট প্রিভিউ দেখুন</div></div>
         </div>
         <div class="card" style="margin:0;padding:6px 14px;">
@@ -1510,9 +1509,8 @@
             try { if (window.SSBPNative && window.SSBPNative.getNotifDiagnostics) diag = JSON.parse(window.SSBPNative.getNotifDiagnostics()); } catch (_) {}
             if (!diag) return '';
             return `<div class="card" style="margin:0;">
-              <div class="card-title">🩺 রিয়েল-টাইম পুশ স্ট্যাটাস (০% ব্যাটারি খরচ)</div>
+              <div class="card-title">🩺 নোটিফিকেশন স্ট্যাটাস</div>
               <div class="line-row"><span>নোটিফিকেশন অনুমতি</span><strong style="color:${diag.notifGranted ? '#10b981' : '#ef4444'};">${diag.notifGranted ? '✅ চালু' : '❌ বন্ধ'}</strong></div>
-              <div class="line-row"><span>⚡ Firebase FCM ইনস্ট্যান্ট পুশ</span><strong style="color:${diag.fcmReady ? '#10b981' : '#f59e0b'};">${diag.fcmReady ? (diag.fcmSynced ? '✅ কানেক্টেড (<১ সে.)' : '🔄 সিঙ্ক হচ্ছে') : '⚙️ সেটআপ বাকি'}</strong></div>
               <div class="line-row"><span>সর্বশেষ চেক করা অর্ডার</span><strong>#${diag.lastOrderId || state.lastOid || '—'}</strong></div>
             </div>`;
           })()}
@@ -1927,6 +1925,15 @@
       const url = b.dataset.openTrack;
       if (!url) return toast('ট্র্যাকিং লিংক পাওয়া যায়নি');
       if (window.SSBPNative && window.SSBPNative.openExternal) window.SSBPNative.openExternal(url);
+      else window.open(url, '_blank');
+    });
+    ROOT.querySelectorAll('[data-inapp-url]').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const url = b.dataset.inappUrl;
+      const title = b.dataset.inappTitle || 'WP ড্যাশবোর্ড';
+      if (!url) return;
+      if (window.SSBPNative && window.SSBPNative.openInAppBrowser) window.SSBPNative.openInAppBrowser(url, title);
+      else if (window.SSBPNative && window.SSBPNative.openExternal) window.SSBPNative.openExternal(url);
       else window.open(url, '_blank');
     });
     ROOT.querySelectorAll('[data-quick-view]').forEach(b => b.onclick = e => {

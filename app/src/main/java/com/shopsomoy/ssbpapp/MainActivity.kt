@@ -593,6 +593,99 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openInAppBrowser(url: String, title: String) {
+            runOnUiThread {
+                try {
+                    val dlg = android.app.Dialog(this@MainActivity, android.R.style.Theme_DeviceDefault_Light_NoActionBar_Fullscreen)
+                    val root = android.widget.LinearLayout(this@MainActivity).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+
+                    val bar = android.widget.LinearLayout(this@MainActivity).apply {
+                        orientation = android.widget.LinearLayout.HORIZONTAL
+                        setBackgroundColor(Color.parseColor("#0b2a78"))
+                        setPadding(18, 18, 18, 18)
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                    }
+
+                    val wv = WebView(this@MainActivity).apply {
+                        layoutParams = android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                        )
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webViewClient = WebViewClient()
+                    }
+
+                    val btnBack = android.widget.Button(this@MainActivity).apply {
+                        text = "‹"
+                        setBackgroundColor(Color.parseColor("#1e3a8a"))
+                        setTextColor(Color.WHITE)
+                        setPadding(18, 8, 18, 8)
+                        setOnClickListener { if (wv.canGoBack()) wv.goBack() else dlg.dismiss() }
+                    }
+
+                    val titleTv = android.widget.TextView(this@MainActivity).apply {
+                        text = title.ifEmpty { "WP ড্যাশবোর্ড" }
+                        setTextColor(Color.WHITE)
+                        textSize = 15f
+                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        setPadding(16, 0, 8, 0)
+                        layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+
+                    val btnExt = android.widget.Button(this@MainActivity).apply {
+                        text = "🌐 ব্রাউজার"
+                        setBackgroundColor(Color.parseColor("#059669"))
+                        setTextColor(Color.WHITE)
+                        setPadding(18, 8, 18, 8)
+                        setOnClickListener {
+                            val cur = wv.url ?: url
+                            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cur))) } catch (_: Exception) {}
+                        }
+                    }
+
+                    val btnClose = android.widget.Button(this@MainActivity).apply {
+                        text = "✕"
+                        setBackgroundColor(Color.parseColor("#dc2626"))
+                        setTextColor(Color.WHITE)
+                        setPadding(18, 8, 18, 8)
+                        setOnClickListener { dlg.dismiss() }
+                    }
+
+                    bar.addView(btnBack)
+                    bar.addView(titleTv)
+                    bar.addView(btnExt)
+                    bar.addView(btnClose)
+                    root.addView(bar)
+                    root.addView(wv)
+                    dlg.setContentView(root)
+                    dlg.setOnKeyListener { _, keyCode, event ->
+                        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && wv.canGoBack()) {
+                            wv.goBack()
+                            true
+                        } else false
+                    }
+                    dlg.show()
+                    wv.loadUrl(url)
+                } catch (_: Exception) {
+                    openExternal(url)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun copyText(text: String) {
             runOnUiThread {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
