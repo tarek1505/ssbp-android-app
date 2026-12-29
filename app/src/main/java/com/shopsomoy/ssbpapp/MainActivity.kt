@@ -592,6 +592,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        @SuppressLint("SetJavaScriptEnabled")
         @JavascriptInterface
         fun openInAppBrowser(url: String, title: String) {
             runOnUiThread {
