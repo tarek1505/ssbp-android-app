@@ -704,7 +704,7 @@
             <span>${esc(o.status_label)}</span><span>${canEdit && !isTrash ? '▾' : ''}</span>
           </button>
           ${courierBox}
-          <span class="oc-pixel-badge" data-card-px="${o.id}" style="${o.pixel_sent ? '' : 'display:none;'}" title="Meta/TikTok Pixel পাঠানো হয়েছে">✓</span>
+          <span class="oc-pixel-badge" data-card-px="${o.id}" style="${o.pixel_sent ? '' : 'display:none;'}" title="Meta/TikTok Pixel পাঠানো হয়েছে">📣✓</span>
         </div>
       </div>`;
   }
@@ -1207,8 +1207,8 @@
           ${quickPrompts.map(qp => `<button class="ai-qchip" data-ai-qchip="${esc(qp)}">✨ ${esc(qp)}</button>`).join('')}
         </div>
         <div class="ai-chat-bar">
-          <textarea class="textarea" id="ai-ask-q" rows="1" placeholder="যেমন: গত সপ্তাহের তুলনায় এই সপ্তাহে কী বদলেছে?" style="flex:1;min-height:42px;max-height:100px;margin:0;"></textarea>
-          <button class="btn-send-sm" id="btn-ai-ask" style="height:42px;padding:0 16px;border-radius:12px;">জিজ্ঞেস ➤</button>
+          <textarea class="textarea" id="ai-ask-q" rows="2" placeholder="যেমন: গত সপ্তাহের তুলনায় এই সপ্তাহে কী বদলেছে?" style="flex:1;min-height:58px;max-height:110px;margin:0;padding:9px 11px;"></textarea>
+          <button class="btn-send-sm" id="btn-ai-ask" style="height:50px;padding:0 16px;border-radius:12px;">জিজ্ঞেস ➤</button>
         </div>
       </div>`;
     }
@@ -1449,7 +1449,7 @@
           <div class="tool-tile" data-tsub="app_settings"><div class="tool-ico" style="background:rgba(14,165,233,0.16);">⚙️</div><div class="tool-name">অ্যাপ সেটিংস</div><div class="tool-desc">কার্ড ক্রম, থিম ও ডেলিভারি</div></div>
           ${u.can_profit ? `<div class="tool-tile" data-tsub="license"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">🔑</div><div class="tool-name">লাইসেন্স পেজ</div><div class="tool-desc">রিনিউ, পরিবর্তন ও মেয়াদ</div></div>` : ''}
           ${u.can_profit ? `<div class="tool-tile" data-tsub="plugins"><div class="tool-ico" style="background:rgba(37,99,235,0.16);">🔌</div><div class="tool-name">প্লাগইন ম্যানেজার</div><div class="tool-desc">Active / Deactive করুন</div></div>` : ''}
-          ${u.can_edit ? `<div class="tool-tile" data-inapp-url="${esc(state.boot.site_url + '/wp-admin/')}" data-inapp-title="WP ড্যাশবোর্ড"><div class="tool-ico" style="background:rgba(59,130,246,0.16);">🖥️</div><div class="tool-name">WP ড্যাশবোর্ড</div><div class="tool-desc">অ্যাপের ভেতরেই অ্যাডমিন</div></div>` : ''}
+          ${u.can_edit ? `<div class="tool-tile" id="btn-open-wp-admin-sso"><div class="tool-ico" style="background:rgba(59,130,246,0.16);">🖥️</div><div class="tool-name">WP ড্যাশবোর্ড</div><div class="tool-desc">১-ট্যাপে অটো-লগইন অ্যাডমিন</div></div>` : ''}
           <div class="tool-tile" data-open-track="${esc(state.boot.site_url)}"><div class="tool-ico" style="background:rgba(16,185,129,0.16);">👁️</div><div class="tool-name">লাইভ স্টোর</div><div class="tool-desc">ওয়েবসাইট প্রিভিউ দেখুন</div></div>
         </div>
         <div class="card" style="margin:0;padding:6px 14px;">
@@ -1512,6 +1512,7 @@
               <div class="card-title">🩺 নোটিফিকেশন স্ট্যাটাস</div>
               <div class="line-row"><span>নোটিফিকেশন অনুমতি</span><strong style="color:${diag.notifGranted ? '#10b981' : '#ef4444'};">${diag.notifGranted ? '✅ চালু' : '❌ বন্ধ'}</strong></div>
               <div class="line-row"><span>সর্বশেষ চেক করা অর্ডার</span><strong>#${diag.lastOrderId || state.lastOid || '—'}</strong></div>
+              ${!diag.notifGranted ? `<button class="btn-send-sm" id="btn-req-notif-perm" style="width:100%;margin-top:8px;">🔔 নোটিফিকেশন অনুমতি চালু করুন</button>` : ''}
             </div>`;
           })()}
         ` : (filtered.length === 0 ? `<div class="empty-state">কোনো নোটিফিকেশন নেই।<br><br><button class="btn-send-sm" data-ntab="settings">⚙️ সাউন্ড সেটিংস</button></div>` : filtered.map(n => `<div class="order-card" ${n.orderId ? `data-open-order="${n.orderId}"` : 'style="cursor:default;"'}><div class="oc-top" style="margin-bottom:4px;"><div style="font-weight:700;font-size:14px;">${esc(n.title)}</div><span style="font-size:11px;color:var(--muted);">${esc(n.time)}</span></div><div style="font-size:13px;color:var(--muted);">${esc(n.body)}</div></div>`).join(''))}
@@ -2745,6 +2746,20 @@
       state.cache = { orders: {}, profit: {}, products: [], lowStock: null, blocked: [], categories: [] };
       toast('ক্যাশ ক্লিয়ার হয়েছে — রিফ্রেশ হচ্ছে ✓');
       bootApp();
+    };
+    if (g('btn-open-wp-admin-sso')) g('btn-open-wp-admin-sso').onclick = async () => {
+      toast('WP ড্যাশবোর্ড ওপেন হচ্ছে...');
+      let targetUrl = state.boot.site_url + '/wp-admin/';
+      try {
+        const res = await api('/auth/wp-sso', { method: 'POST', body: {}, silent: true });
+        if (res && res.url) targetUrl = res.url;
+      } catch (_) {}
+      if (window.SSBPNative && window.SSBPNative.openInAppBrowser) window.SSBPNative.openInAppBrowser(targetUrl, 'WP ড্যাশবোর্ড');
+      else if (window.SSBPNative && window.SSBPNative.openExternal) window.SSBPNative.openExternal(targetUrl);
+      else window.open(targetUrl, '_blank');
+    };
+    if (g('btn-req-notif-perm')) g('btn-req-notif-perm').onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.requestNotifPermission) window.SSBPNative.requestNotifPermission();
     };
     if (g('btn-logout-app')) g('btn-logout-app').onclick = async () => { try { await api('/auth/logout', { method: 'POST' }); } catch (_) {} saveSession(null); state.boot = null; renderLogin(); };
   }
