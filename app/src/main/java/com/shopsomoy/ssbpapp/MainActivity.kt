@@ -202,6 +202,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun syncFcmTokenNow() {
+        try {
+            com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    val tk = task.result ?: ""
+                    if (tk.length > 20) {
+                        val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+                        prefs.edit().putString("fcm_token", tk).apply()
+                        SsbpFirebaseMessagingService.uploadTokenToStore(applicationContext, tk)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Firebase not yet configured (google-services.json absent) — safely ignored
+        }
+    }
+
     private fun scheduleOrderPolling() {
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val req = PeriodicWorkRequestBuilder<OrderPollWorker>(15, TimeUnit.MINUTES)
@@ -412,13 +429,28 @@ class MainActivity : AppCompatActivity() {
             val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) nm.areNotificationsEnabled() else true
             val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             val batOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm.isIgnoringBatteryOptimizations(packageName) else true
+            val fcmTok = prefs.getString("fcm_token", "") ?: ""
             val obj = JSONObject()
             obj.put("notifGranted", notifOk)
             obj.put("batteryIgnored", batOk)
-            obj.put("liveMonitorOn", prefs.getBoolean("live_monitor_on", false))
+            obj.put("fcmReady", fcmTok.length > 20)
+            obj.put("fcmSynced", prefs.getBoolean("fcm_synced", false))
+            obj.put("siteDownAlert", prefs.getBoolean("alert_site_down", true))
             obj.put("lastOrderId", prefs.getInt("last_order_id", 0))
             obj.put("lastPollMs", prefs.getLong("last_poll_ms", 0L))
             return obj.toString()
+        }
+
+        @JavascriptInterface
+        fun setSiteDownAlert(enabled: Boolean) {
+            getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean("alert_site_down", enabled).apply()
+        }
+
+        @JavascriptInterface
+        fun getSiteDownAlert(): Boolean {
+            return getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("alert_site_down", true)
         }
 
         @JavascriptInterface
@@ -450,37 +482,25 @@ class MainActivity : AppCompatActivity() {
                 .putInt("last_order_id", if (latestId > prevId) latestId else prevId)
                 .apply()
             scheduleOrderPolling()
-            runOnUiThread { OrderMonitorService.start(this@MainActivity) }
+            syncFcmTokenNow()
         }
 
         @JavascriptInterface
         fun setLiveMonitor(enabled: Boolean) {
-            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("live_monitor_on", enabled).apply()
-            runOnUiThread {
-                if (enabled) OrderMonitorService.start(this@MainActivity)
-                else OrderMonitorService.stop(this@MainActivity)
-            }
+            // Deprecated in v8.0 (zero-drain FCM replaces ForegroundService)
         }
 
         @JavascriptInterface
         fun savePushTopic(topic: String) {
             if (topic.isEmpty()) return
-            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            val prev = prefs.getString("push_topic", "") ?: ""
-            prefs.edit().putString("push_topic", topic).apply()
-            if (prev != topic) {
-                runOnUiThread {
-                    OrderMonitorService.stop(this@MainActivity)
-                    OrderMonitorService.start(this@MainActivity)
-                }
-            }
+            getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString("push_topic", topic).apply()
+            syncFcmTokenNow()
         }
 
         @JavascriptInterface
         fun getLiveMonitor(): Boolean {
-            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-            return prefs.getBoolean("live_monitor_on", true)
+            return false
         }
 
         @JavascriptInterface

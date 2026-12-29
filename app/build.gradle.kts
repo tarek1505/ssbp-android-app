@@ -11,8 +11,8 @@ android {
         applicationId = "com.shopsomoy.ssbpapp"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "7.0.0"
+        versionCode = 16
+        versionName = "8.0.0"
     }
 
     signingConfigs {
@@ -55,4 +55,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.firebase:firebase-messaging:24.0.3")
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

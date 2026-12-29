@@ -13,9 +13,13 @@
     defaultShipDhaka: 70,
     defaultShipOutside: 120,
     rotateHeroWidget: true,
-    rotateCardNotes: true,
+    showCardNotes: false,
+    rotateCardNotes: false,
+    compactCards: false,
     detailCardOrder: ['products', 'courier', 'fraud', 'customer'],
   });
+  if (typeof savedAppSettings.showCardNotes === 'undefined') savedAppSettings.showCardNotes = false;
+  if (typeof savedAppSettings.compactCards === 'undefined') savedAppSettings.compactCards = false;
   if (!Array.isArray(savedAppSettings.detailCardOrder) || savedAppSettings.detailCardOrder.length !== 4) {
     savedAppSettings.detailCardOrder = ['products', 'courier', 'fraud', 'customer'];
   }
@@ -651,20 +655,23 @@
     }
 
     let noteHtml = '';
-    if (o.customer_note && o.note) {
-      const showAdmin = state.appSettings.rotateCardNotes && state.noteRotatePhase === 1;
-      noteHtml = `<div class="oc-cust-note oc-note-rot" data-cnote="${esc(o.customer_note)}" data-anote="${esc(o.note)}">${showAdmin ? `📝 অ্যাডমিন নোট: ${esc(o.note)}` : `💬 কাস্টমার নোট: ${esc(o.customer_note)}`}</div>`;
-    } else if (o.customer_note) {
-      noteHtml = `<div class="oc-cust-note">💬 কাস্টমার নোট: ${esc(o.customer_note)}</div>`;
-    } else if (o.note) {
-      noteHtml = `<div class="oc-cust-note" style="border-left-color:#3b82f6;">📝 অ্যাডমিন নোট: ${esc(o.note)}</div>`;
+    if (state.appSettings && state.appSettings.showCardNotes) {
+      if (o.customer_note && o.note) {
+        const showAdmin = state.appSettings.rotateCardNotes && state.noteRotatePhase === 1;
+        noteHtml = `<div class="oc-cust-note oc-note-rot" data-cnote="${esc(o.customer_note)}" data-anote="${esc(o.note)}">${showAdmin ? `📝 অ্যাডমিন নোট: ${esc(o.note)}` : `💬 কাস্টমার নোট: ${esc(o.customer_note)}`}</div>`;
+      } else if (o.customer_note) {
+        noteHtml = `<div class="oc-cust-note">💬 কাস্টমার নোট: ${esc(o.customer_note)}</div>`;
+      } else if (o.note) {
+        noteHtml = `<div class="oc-cust-note" style="border-left-color:#3b82f6;">📝 অ্যাডমিন নোট: ${esc(o.note)}</div>`;
+      }
     }
 
     const imgList = (o.items || []).map(it => it.image).filter(Boolean);
     const firstImg = imgList[0] || '';
+    const compactCls = (state.appSettings && state.appSettings.compactCards) ? 'compact' : '';
 
     return `
-      <div class="order-card ${tintCls}" data-open-order="${o.id}" style="${isSel ? 'border:2px solid var(--accent);background:rgba(37,99,235,0.08);' : borderCol}">
+      <div class="order-card ${tintCls} ${compactCls}" data-open-order="${o.id}" style="${isSel ? 'border:2px solid var(--accent);background:rgba(37,99,235,0.08);' : borderCol}">
         <div class="oc-v7-row">
           ${state.bulkMode ? `<input type="checkbox" data-bulk-chk="${o.id}" ${isSel ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--accent);flex-shrink:0;">` : ''}
           <div class="oc-thumb-box">
@@ -697,7 +704,7 @@
             <span>${esc(o.status_label)}</span><span>${canEdit && !isTrash ? '▾' : ''}</span>
           </button>
           ${courierBox}
-          ${canEdit && !isTrash && !isInc && !isCanc ? `<button class="icon-mini-btn ${o.pixel_sent ? 'sent' : ''}" data-send-pixel="${o.id}" data-px-sent="${o.pixel_sent ? '1' : '0'}" title="Meta Pixel পাঠান">${o.pixel_sent ? '📣✓' : '📣'}</button>` : ''}
+          <span class="oc-pixel-badge" data-card-px="${o.id}" style="${o.pixel_sent ? '' : 'display:none;'}" title="Meta/TikTok Pixel পাঠানো হয়েছে">✓</span>
         </div>
       </div>`;
   }
@@ -749,16 +756,15 @@
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px 2px;gap:6px;flex-wrap:wrap;">
-        <span style="font-size:12px;font-weight:700;color:var(--muted);">মোট অর্ডার (${d.total || (d.orders ? d.orders.length : 0)}) · পেজ ${d.page || 1}/${d.total_pages || 1}</span>
-        <div style="display:flex;gap:6px;align-items:center;">
-          ${b.user.can_edit && state.statusFilter === 'trash' && (d.orders || []).length > 0 ? `<button class="btn-send-sm soft" id="btn-trash-select-all" style="padding:4px 10px;font-size:11.5px;">☑️ সব সিলেক্ট</button>` : ''}
-          ${b.user.can_edit ? `<button class="btn-send-sm ${state.bulkMode ? '' : 'soft'}" id="btn-toggle-bulk" style="padding:4px 10px;font-size:11.5px;">${state.bulkMode ? '✓ বাল্ক বন্ধ' : '☑️ বাল্ক সিলেক্ট'}</button>` : ''}
-        </div>
-      </div>
-
-      <!-- Floating Sticky Ordered Status Filter Bar (WP Admin Exact Colors + Counts + Trash) -->
+      <!-- Floating Sticky Meta + Ordered Status Filter Bar (Freezes Together at Top on Scroll) -->
       <div class="sticky-status-wrap">
+        <div class="sticky-meta-row">
+          <span style="font-size:12px;font-weight:700;color:var(--muted);">মোট অর্ডার (${d.total || (d.orders ? d.orders.length : 0)}) · পেজ ${d.page || 1}/${d.total_pages || 1}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${b.user.can_edit && state.statusFilter === 'trash' && (d.orders || []).length > 0 ? `<button class="btn-send-sm soft" id="btn-trash-select-all" style="padding:4px 10px;font-size:11.5px;">☑️ সব সিলেক্ট</button>` : ''}
+            ${b.user.can_edit ? `<button class="btn-send-sm ${state.bulkMode ? '' : 'soft'}" id="btn-toggle-bulk" style="padding:4px 10px;font-size:11.5px;">${state.bulkMode ? '✓ বাল্ক বন্ধ' : '☑️ বাল্ক সিলেক্ট'}</button>` : ''}
+          </div>
+        </div>
         <div class="status-chip-bar" style="padding-bottom:0;">
           <button class="st-chip ${state.statusFilter === 'all' ? 'active' : ''}" data-stfilter="all">সব${state.statusCounts.all !== undefined ? ` (${state.statusCounts.all})` : ''}</button>
           ${(b.statuses || []).map(s => {
@@ -803,12 +809,17 @@
         </div>
         <div class="detail-customer-row">
           <div class="detail-avatar">${esc(o.initial)}</div>
-          <div style="flex:1;">
+          <div style="flex:1;min-width:0;">
             <div class="detail-cname">${esc(o.customer_name)}</div>
             <div class="detail-cphone">${esc(o.phone || 'ফোন নেই')} · <span style="background:rgba(255,255,255,0.2);padding:1px 7px;border-radius:6px;font-size:11px;">🌐 ${esc(o.origin || 'Website')}</span></div>
           </div>
         </div>
-        ${o.note ? `<div class="hero-admin-note">📝 অ্যাডমিন নোট: ${esc(o.note)}</div>` : ''}
+        <div class="detail-meta-strip">
+          ${o.created_date_label ? `<span class="detail-meta-chip">📅 ${esc(o.created_date_label)}</span>` : ''}
+          ${o.payment_method ? `<span class="detail-meta-chip">💳 ${esc(o.payment_method)}</span>` : ''}
+          ${canEdit ? `<button type="button" class="detail-pack-pill ${o.packed ? 'packed' : ''}" id="btn-detail-quick-pack">${o.packed ? '📦 Packed ✓' : '⬜ Pack'}</button>` : ''}
+        </div>
+        <div id="detail-hero-note-slot">${o.note ? `<div class="hero-admin-note">📝 অ্যাডমিন নোট: ${esc(o.note)}</div>` : ''}</div>
       </div>
 
       <div class="quick-3-grid">
@@ -835,7 +846,12 @@
                 </div>
                 <div style="font-weight:700;">${fmtTk(it.total)}</div>
               </div>`).join('')}
-            <div class="line-row" style="margin-top:4px;padding-top:10px;border-top:1.5px dashed var(--border);"><div style="font-size:12px;color:var(--muted);">ডেলিভারি ${fmtTk(o.shipping_total)} সহ</div><div style="font-size:18px;font-weight:700;">${fmtTk(o.total)}</div></div>
+            <div style="margin-top:6px;padding-top:10px;border-top:1.5px dashed var(--border);font-size:12.5px;">
+              ${o.subtotal ? `<div class="line-row" style="padding:2px 0;border:none;"><span style="color:var(--muted);">পণ্যের মূল্য</span><span>${fmtTk(o.subtotal)}</span></div>` : ''}
+              <div class="line-row" style="padding:2px 0;border:none;"><span style="color:var(--muted);">ডেলিভারি চার্জ</span><span>${fmtTk(o.shipping_total || 0)}</span></div>
+              ${Number(o.discount_total || 0) > 0 ? `<div class="line-row" style="padding:2px 0;border:none;color:#10b981;"><span>ছাড় (Discount)</span><span>−${fmtTk(o.discount_total)}</span></div>` : ''}
+              <div class="line-row" style="padding:6px 0 0;border:none;"><strong style="font-size:14px;">সর্বমোট (COD)</strong><strong style="font-size:19px;color:var(--accent);">${fmtTk(o.total)}</strong></div>
+            </div>
           </div>`,
 
           courier: (o.has_courier && o.courier) ? `<div class="card">
@@ -900,7 +916,7 @@
                       <div class="fraud-bar-track"><div class="fraud-bar-fill" style="width:${pct}%;background:${bc};"></div></div>
                     </div>`;
                   }).join('')}
-                  ${(o.related_orders || []).length > 0 ? `<div style="margin-top:8px;font-weight:700;color:var(--muted);">আপনার দোকানে আগের অর্ডার:</div>${o.related_orders.map(r => `<div class="line-row"><span>#${r.id} · ${esc(r.date)}</span><strong>${fmtTk(r.total)} (${esc(r.status_label)})</strong></div>`).join('')}` : '<div style="color:var(--muted);padding-top:6px;">আপনার দোকানে আগের কোনো অর্ডার নেই।</div>'}
+                  ${(o.related_orders || []).length > 0 ? `<div style="margin-top:8px;font-weight:700;color:var(--muted);">আপনার দোকানে আগের অর্ডার (ট্যাপ করে দেখুন):</div>${o.related_orders.map(r => `<div class="line-row rel-order-row" data-open-rel-order="${r.id}"><span><strong>#${r.id}</strong> · ${esc(r.date)}</span><strong>${fmtTk(r.total)} (${esc(r.status_label)}) ›</strong></div>`).join('')}` : '<div style="color:var(--muted);padding-top:6px;">আপনার দোকানে আগের কোনো অর্ডার নেই।</div>'}
                 </div>` : ''}
             </div>`;
           })(),
@@ -1244,9 +1260,58 @@
       const as = state.appSettings;
       const a = td.ai || {};
       const ks = a.keys_set || {};
+      let diag = {};
+      try { if (window.SSBPNative && window.SSBPNative.getNotifDiagnostics) diag = JSON.parse(window.SSBPNative.getNotifDiagnostics()); } catch (_) {}
+      const siteDownOn = (window.SSBPNative && window.SSBPNative.getSiteDownAlert) ? !!window.SSBPNative.getSiteDownAlert() : true;
       return `<div class="detail-view-anim"><div class="detail-header" style="padding-bottom:16px;"><div class="detail-topbar" style="margin-bottom:0;"><div class="detail-title-wrap"><button class="icon-circle-btn" data-tsub="grid">‹</button><div class="detail-id">⚙️ অ্যাপ সেটিংস</div></div></div></div>
         <div class="page-body">
-          ${u.can_profit ? `<div class="card" style="margin:0 0 12px;">
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">🎨 ডিসপ্লে ও অর্ডার কার্ড</div>
+            <div class="line-row"><span>🌙 ডার্ক থিম</span>${swHtml('set-dark-theme', state.theme === 'dark')}</div>
+            <div class="line-row"><span>📝 কার্ডে কাস্টমার ও অ্যাডমিন নোট দেখান</span>${swHtml('set-show-notes', !!as.showCardNotes)}</div>
+            <div class="line-row"><span>🔄 কার্ডে নোট অটো বদল (১০ সে.)</span>${swHtml('set-rot-note', !!as.rotateCardNotes)}</div>
+            <div class="line-row"><span>🔄 হিরো উইজেট অটো বদল (ভিজিটর ↔ অসম্পূর্ণ)</span>${swHtml('set-rot-hw', !!as.rotateHeroWidget)}</div>
+            <div class="line-row"><span>📐 কমপ্যাক্ট অর্ডার কার্ড মোড</span>${swHtml('set-compact', !!as.compactCards)}</div>
+            <div class="field" style="margin-top:10px;"><label>প্রতি পেজে অর্ডার সংখ্যা</label>
+              <select class="select" id="set-per-page">
+                ${[10, 15, 20, 25].map(n => `<option value="${n}" ${Number(as.ordersPerPage || 15) === n ? 'selected' : ''}>${n} টি অর্ডার / পেজ</option>`).join('')}
+              </select>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>ডিফল্ট ঢাকা ডেলিভারি (৳)</label><input class="input" type="number" id="set-ship-dhk" value="${Number(as.defaultShipDhaka || 70)}"></div>
+              <div class="field"><label>ডিফল্ট বাইরে ডেলিভারি (৳)</label><input class="input" type="number" id="set-ship-out" value="${Number(as.defaultShipOutside || 120)}"></div>
+            </div>
+            <button class="btn-primary-full" id="btn-save-app-settings">সেটিংস সেভ করুন ✓</button>
+          </div>
+
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">🔔 রিয়েল-টাইম পুশ ও সাইট অ্যালার্ট</div>
+            <div class="line-row"><span>⚡ ইনস্ট্যান্ট FCM পুশ (০% ব্যাটারি খরচ)</span><strong style="color:${diag.fcmReady ? '#10b981' : '#f59e0b'};">${diag.fcmReady ? '✅ সক্রিয়' : '⚙️ সেটআপ বাকি'}</strong></div>
+            <div class="line-row"><span>🚨 সাইট ডাউন / সার্ভার এরর অ্যালার্ট</span>${swHtml('sw-site-down', siteDownOn)}</div>
+            <button class="btn-send-sm soft" id="btn-open-notifs-3" style="width:100%;height:40px;margin-top:8px;">🔊 সাউন্ড ও নোটিফিকেশন কন্ট্রোল →</button>
+          </div>
+
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">📋 অর্ডার ডিটেইলস কার্ডের ক্রম সাজান</div>
+            ${(() => {
+              const names = { products: '📦 পণ্যসমূহ কার্ড', courier: '🚚 কুরিয়ার কার্ড', fraud: '🛡️ ফ্রড ও কুরিয়ার চেক', customer: '👤 কাস্টমার তথ্য ও নোট' };
+              const ord = Array.isArray(as.detailCardOrder) ? as.detailCardOrder : ['products', 'courier', 'fraud', 'customer'];
+              return ord.map((k, idx) => `<div class="line-row" style="padding:7px 0;">
+                <span style="font-weight:600;font-size:13px;">${idx + 1}. ${names[k] || k}</span>
+                <div style="display:flex;gap:5px;">
+                  <button class="btn-send-sm soft" data-move-dcard="${idx}:-1" ${idx === 0 ? 'disabled' : ''} style="padding:4px 9px;">↑</button>
+                  <button class="btn-send-sm soft" data-move-dcard="${idx}:1" ${idx === ord.length - 1 ? 'disabled' : ''} style="padding:4px 9px;">↓</button>
+                </div>
+              </div>`).join('');
+            })()}
+          </div>
+
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title">🧹 ডেটা ও ক্যাশ</div>
+            <button class="btn-send-sm soft" id="btn-clear-app-cache" style="width:100%;height:40px;">🧹 লোকাল ক্যাশ ক্লিয়ার ও রিফ্রেশ করুন</button>
+          </div>
+
+          ${u.can_profit ? `<div class="card" style="margin:0;">
             <div class="card-title"><span>🤖 AI API কন্ট্রোল (Gemini / ChatGPT / Claude)</span><span style="font-size:11.5px;font-weight:700;color:${a.enabled ? '#10b981' : '#f59e0b'};">${a.enabled ? '✅ চালু' : '⭕ বন্ধ'}</span></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:11.5px;">
               <span class="pill-tag ${ks.gemini ? 'pill-ok' : 'pill-info'}">Gemini ${ks.gemini ? '✓' : '—'}</span>
@@ -1267,46 +1332,6 @@
               <button class="btn-send-sm soft" id="btn-test-ai" style="height:40px;">⚡ API টেস্ট</button>
             </div>
           </div>` : ''}
-          <div class="card" style="margin:0 0 12px;">
-            <div class="card-title">ডিসপ্লে ও স্মার্ট অটোমেশন</div>
-            <div class="line-row"><span>🌙 ডার্ক থিম</span>${swHtml('set-dark-theme', state.theme === 'dark')}</div>
-            <div class="line-row"><span>🔄 হিরো উইজেট অটো বদল (ভিজিটর ↔ অসম্পূর্ণ)</span>${swHtml('set-rot-hw', !!as.rotateHeroWidget)}</div>
-            <div class="line-row"><span>🔄 কার্ডে কাস্টমার ও অ্যাডমিন নোট বদল (১০ সে.)</span>${swHtml('set-rot-note', !!as.rotateCardNotes)}</div>
-            <div class="field" style="margin-top:10px;"><label>প্রতি পেজে অর্ডার সংখ্যা</label>
-              <select class="select" id="set-per-page">
-                ${[10, 15, 20, 25].map(n => `<option value="${n}" ${Number(as.ordersPerPage || 15) === n ? 'selected' : ''}>${n} টি অর্ডার / পেজ</option>`).join('')}
-              </select>
-            </div>
-            <div class="grid-2">
-              <div class="field"><label>ডিফল্ট ঢাকা ডেলিভারি (৳)</label><input class="input" type="number" id="set-ship-dhk" value="${Number(as.defaultShipDhaka || 70)}"></div>
-              <div class="field"><label>ডিফল্ট বাইরে ডেলিভারি (৳)</label><input class="input" type="number" id="set-ship-out" value="${Number(as.defaultShipOutside || 120)}"></div>
-            </div>
-            <button class="btn-primary-full" id="btn-save-app-settings">সেটিংস সেভ করুন ✓</button>
-          </div>
-          <div class="card" style="margin:0 0 12px;">
-            <div class="card-title">📋 অর্ডার ডিটেইলস কার্ডের ক্রম সাজান</div>
-            ${(() => {
-              const names = { products: '📦 পণ্যসমূহ কার্ড', courier: '🚚 কুরিয়ার কার্ড', fraud: '🛡️ ফ্রড ও কুরিয়ার চেক', customer: '👤 কাস্টমার তথ্য ও নোট' };
-              const ord = Array.isArray(as.detailCardOrder) ? as.detailCardOrder : ['products', 'courier', 'fraud', 'customer'];
-              return ord.map((k, idx) => `<div class="line-row" style="padding:7px 0;">
-                <span style="font-weight:600;font-size:13px;">${idx + 1}. ${names[k] || k}</span>
-                <div style="display:flex;gap:5px;">
-                  <button class="btn-send-sm soft" data-move-dcard="${idx}:-1" ${idx === 0 ? 'disabled' : ''} style="padding:4px 9px;">↑</button>
-                  <button class="btn-send-sm soft" data-move-dcard="${idx}:1" ${idx === ord.length - 1 ? 'disabled' : ''} style="padding:4px 9px;">↓</button>
-                </div>
-              </div>`).join('');
-            })()}
-          </div>
-          <div class="card" style="margin:0 0 12px;">
-            <div class="card-title">🔔 নোটিফিকেশন ও মনিটর কন্ট্রোল</div>
-            <div class="line-row"><span>⚡ ইনস্ট্যান্ট রিয়েল-টাইম পুশ (১–২ সে.)</span>${swHtml('sw-live-mon', !!state.liveMonitorOn)}</div>
-            <button class="btn-send-sm soft" id="btn-hide-mon-notif" style="width:100%;height:40px;margin-top:8px;">🔕 স্ট্যাটাস বারের নীরব মনিটর নোটিফিকেশন লুকান</button>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">এখান থেকে শুধু "লাইভ অর্ডার মনিটর" চ্যানেলটি অফ করলে স্ট্যাটাস বারে লেখা দেখাবে না, কিন্তু নতুন অর্ডারের নোটিফিকেশন ও সাউন্ড ঠিকই আসবে।</div>
-          </div>
-          <div class="card" style="margin:0;">
-            <div class="card-title">ডেটা ও ক্যাশ</div>
-            <button class="btn-send-sm soft" id="btn-clear-app-cache" style="width:100%;height:40px;">🧹 লোকাল ক্যাশ ক্লিয়ার ও রিফ্রেশ করুন</button>
-          </div>
         </div></div>`;
     }
 
@@ -1478,18 +1503,17 @@
             <div class="line-row"><span>🛒 নতুন অর্ডার (Processing)</span>${swHtml('', !!ap.newOrder, 'data-apref="newOrder"')}</div>
             <div class="line-row"><span>🚚 কুরিয়ার ডেলিভারি / রিটার্ন</span>${swHtml('', !!ap.courier, 'data-apref="courier"')}</div>
             <div class="line-row"><span>💬 অসম্পূর্ণ অর্ডার</span>${swHtml('', !!ap.incomplete, 'data-apref="incomplete"')}</div>
-            <div class="line-row"><span>⚡ ইনস্ট্যান্ট রিয়েল-টাইম পুশ (১–২ সে.)</span>${swHtml('sw-live-mon', !!state.liveMonitorOn)}</div>
+            <div class="line-row"><span>🚨 সাইট ডাউন / সার্ভার এরর</span>${swHtml('sw-site-down', (window.SSBPNative && window.SSBPNative.getSiteDownAlert) ? !!window.SSBPNative.getSiteDownAlert() : true)}</div>
           </div>
           ${(() => {
             let diag = null;
             try { if (window.SSBPNative && window.SSBPNative.getNotifDiagnostics) diag = JSON.parse(window.SSBPNative.getNotifDiagnostics()); } catch (_) {}
             if (!diag) return '';
             return `<div class="card" style="margin:0;">
-              <div class="card-title">🩺 রিয়েল-টাইম নোটিফিকেশন স্ট্যাটাস</div>
+              <div class="card-title">🩺 রিয়েল-টাইম পুশ স্ট্যাটাস (০% ব্যাটারি খরচ)</div>
               <div class="line-row"><span>নোটিফিকেশন অনুমতি</span><strong style="color:${diag.notifGranted ? '#10b981' : '#ef4444'};">${diag.notifGranted ? '✅ চালু' : '❌ বন্ধ'}</strong></div>
-              <div class="line-row"><span>ব্যাটারি ব্যাকগ্রাউন্ড অনুমতি</span><strong style="color:${diag.batteryIgnored ? '#10b981' : '#f59e0b'};">${diag.batteryIgnored ? '✅ Unrestricted' : '⚠️ Restricted'}</strong></div>
+              <div class="line-row"><span>⚡ Firebase FCM ইনস্ট্যান্ট পুশ</span><strong style="color:${diag.fcmReady ? '#10b981' : '#f59e0b'};">${diag.fcmReady ? (diag.fcmSynced ? '✅ কানেক্টেড (<১ সে.)' : '🔄 সিঙ্ক হচ্ছে') : '⚙️ সেটআপ বাকি'}</strong></div>
               <div class="line-row"><span>সর্বশেষ চেক করা অর্ডার</span><strong>#${diag.lastOrderId || state.lastOid || '—'}</strong></div>
-              ${!diag.batteryIgnored ? `<button class="btn-send-sm" id="btn-fix-battery" style="width:100%;margin-top:8px;">🔋 ব্যাকগ্রাউন্ড Unrestricted করুন (রিয়েল-টাইমের জন্য)</button>` : ''}
             </div>`;
           })()}
         ` : (filtered.length === 0 ? `<div class="empty-state">কোনো নোটিফিকেশন নেই।<br><br><button class="btn-send-sm" data-ntab="settings">⚙️ সাউন্ড সেটিংস</button></div>` : filtered.map(n => `<div class="order-card" ${n.orderId ? `data-open-order="${n.orderId}"` : 'style="cursor:default;"'}><div class="oc-top" style="margin-bottom:4px;"><div style="font-weight:700;font-size:14px;">${esc(n.title)}</div><span style="font-size:11px;color:var(--muted);">${esc(n.time)}</span></div><div style="font-size:13px;color:var(--muted);">${esc(n.body)}</div></div>`).join(''))}
@@ -1532,66 +1556,82 @@
 
     if (state.modal === 'quick_view' && state.quickViewOrder) {
       const q = state.quickViewOrder;
+      const canEdit = state.boot && state.boot.user && state.boot.user.can_edit;
       const qf = q.fraud || {};
       const qSf = qf.steadfast_rate !== null && qf.steadfast_rate !== undefined ? qf.steadfast_rate : (qf.success_rate ?? null);
       const qBd = qf.total_parcels > 0 ? (qf.bdcourier_rate ?? qf.success_rate) : null;
+      const qSc = q.status_color || { bg: '#2563eb', fg: '#fff' };
+      const qSfCol = qSf === null ? 'var(--muted)' : (qSf >= 80 ? '#10b981' : (qSf >= 60 ? '#f59e0b' : '#ef4444'));
+      const qBdCol = qBd === null ? 'var(--muted)' : (qBd >= 80 ? '#10b981' : (qBd >= 60 ? '#f59e0b' : '#ef4444'));
       let waNum = String(q.phone || '').replace(/\D+/g, '');
       if (waNum.startsWith('01') && waNum.length === 11) waNum = '88' + waNum;
       return `<div class="sheet-backdrop"><div class="sheet-box" style="max-height:92vh;">
-        <div class="sheet-head">
-          <div class="sheet-title">👁️ কুইক ভিউ — #${q.id}</div>
-          <button class="sheet-close" id="btn-close-modal">✕</button>
-        </div>
-        <div style="background:var(--card-soft);border-radius:12px;padding:11px 12px;margin-bottom:10px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
-            <strong style="font-size:15px;">${esc(q.customer_name)}</strong>
-            <span style="font-weight:800;font-size:15px;color:var(--accent);">${fmtTk(q.total)}</span>
+        <div class="qv-hero-strip">
+          <div class="qv-hero-top">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:17px;">#${q.id}</strong>
+              <span class="qv-status-pill" style="background:${esc(qSc.bg)};color:${esc(qSc.fg)};">${esc(q.status_label)}</span>
+            </div>
+            <button class="sheet-close" id="btn-close-modal" style="background:rgba(255,255,255,0.2);color:#fff;">✕</button>
           </div>
-          <div style="font-size:13px;color:var(--text);margin-bottom:4px;">📱 <strong>${esc(q.phone || 'ফোন নেই')}</strong></div>
-          <div style="font-size:12.5px;color:var(--muted);line-height:1.45;">📍 ${esc(q.address || 'ঠিকানা নেই')}</div>
-          ${q.customer_note ? `<div class="oc-cust-note" style="margin-top:6px;">💬 ${esc(q.customer_note)}</div>` : ''}
-          ${q.note ? `<div class="oc-adm-note" style="margin-top:4px;">📝 ${esc(q.note)}</div>` : ''}
-          <div style="display:flex;gap:6px;margin-top:9px;">
-            <a class="btn-send-sm soft" href="tel:${esc(q.phone || '')}" style="flex:1;text-align:center;text-decoration:none;padding:7px 4px;">📞 কল</a>
-            ${waNum ? `<button class="btn-send-sm green" data-open-track="https://wa.me/${esc(waNum)}" style="flex:1;padding:7px 4px;">💬 WA</button>` : ''}
-            <button class="btn-send-sm soft" id="btn-qv-copy" style="flex:1.2;padding:7px 4px;">📋 অর্ডার কপি</button>
+          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+            <div>
+              <div style="font-size:15px;font-weight:800;">${esc(q.customer_name)}</div>
+              <div style="font-size:11.5px;opacity:0.86;margin-top:2px;">🕒 ${esc(q.time_ago)} · 🌐 ${esc(q.origin || 'Website')}</div>
+            </div>
+            <div style="font-size:20px;font-weight:900;">${fmtTk(q.total)}</div>
           </div>
         </div>
 
-        <div style="margin-bottom:10px;">
-          <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px;">📦 পণ্যসমূহ (${(q.items || []).length}টি)</div>
+        <div class="qv-sec">
+          <div style="font-size:13px;font-weight:700;margin-bottom:4px;">📱 ${esc(q.phone || 'ফোন নেই')} ${q.repeat_count > 0 ? `<span class="oc-repeat-badge">🔁 রিপিট (${q.repeat_count})</span>` : ''}</div>
+          <div style="font-size:12.5px;color:var(--muted);line-height:1.45;">📍 ${esc(q.address || 'ঠিকানা নেই')}</div>
+          ${q.customer_note ? `<div class="oc-cust-note" style="margin-top:7px;">💬 ${esc(q.customer_note)}</div>` : ''}
+          ${q.note ? `<div class="oc-cust-note" style="margin-top:5px;border-left-color:#3b82f6;">📝 ${esc(q.note)}</div>` : ''}
+          <div class="qv-act-grid">
+            <a class="qv-act-btn" href="tel:${esc(q.phone || '')}"><span style="font-size:16px;">📞</span>কল</a>
+            ${waNum ? `<button type="button" class="qv-act-btn green" data-open-track="https://wa.me/${esc(waNum)}"><span style="font-size:16px;">💬</span>WA</button>` : `<span class="qv-act-btn" style="opacity:0.4;">💬 WA</span>`}
+            <button type="button" class="qv-act-btn" id="btn-qv-copy"><span style="font-size:16px;">📋</span>কপি</button>
+            ${canEdit ? `<button type="button" class="qv-act-btn ${q.pixel_sent ? 'green' : 'blue'}" id="btn-qv-pixel"><span style="font-size:16px;">📣</span>${q.pixel_sent ? 'Pixel ✓' : 'Pixel'}</button>` : `<span class="qv-act-btn">${q.pixel_sent ? '📣 ✓' : '📣'}</span>`}
+          </div>
+        </div>
+
+        <div class="qv-sec">
+          <div style="font-size:12px;font-weight:800;color:var(--muted);margin-bottom:4px;">📦 পণ্যসমূহ (${(q.items || []).length}টি)</div>
           ${(q.items || []).map(it => `
-            <div style="display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid var(--border);">
-              ${it.image ? `<img src="${esc(it.image)}" style="width:46px;height:46px;border-radius:9px;object-fit:cover;flex-shrink:0;border:1px solid var(--border);">` : `<div style="width:46px;height:46px;border-radius:9px;background:var(--card-soft);display:flex;align-items:center;justify-content:center;flex-shrink:0;">📦</div>`}
+            <div class="qv-prod-row">
+              ${it.image ? `<img src="${esc(it.image)}" style="width:48px;height:48px;border-radius:10px;object-fit:cover;flex-shrink:0;border:1px solid var(--border);">` : `<div style="width:48px;height:48px;border-radius:10px;background:var(--card);display:flex;align-items:center;justify-content:center;flex-shrink:0;">📦</div>`}
               <div style="flex:1;min-width:0;">
-                <div style="font-size:13px;font-weight:600;line-height:1.3;">${esc(it.name)}</div>
-                <div style="font-size:11.5px;color:var(--muted);">${it.variation ? `[${esc(it.variation)}] · ` : ''}×${it.qty}${it.unit_price ? ` (${fmtTk(it.unit_price)})` : ''}</div>
+                <div style="font-size:13px;font-weight:700;line-height:1.3;">${esc(it.name)}</div>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${it.variation ? `[${esc(it.variation)}] · ` : ''}×${it.qty}${it.unit_price ? ` (${fmtTk(it.unit_price)})` : ''}</div>
               </div>
-              ${it.total ? `<strong style="font-size:13px;">${fmtTk(it.total)}</strong>` : ''}
+              ${it.total ? `<strong style="font-size:13.5px;color:var(--accent);">${fmtTk(it.total)}</strong>` : ''}
             </div>`).join('')}
         </div>
 
-        <div style="background:var(--card-soft);border-radius:12px;padding:10px 12px;margin-bottom:12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">
-            <span style="font-size:12px;font-weight:700;">🛡️ কুইক কুরিয়ার চেক</span>
+        <div class="qv-sec">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;">
+            <span style="font-size:12px;font-weight:800;">🛡️ কুইক কুরিয়ার চেক</span>
             <div style="display:flex;gap:5px;">
               <button class="btn-send-sm soft" data-qv-fraud="steadfast" style="font-size:11px;padding:4px 8px;">↻ Steadfast</button>
               <button class="btn-send-sm soft" data-qv-fraud="bdcourier" style="font-size:11px;padding:4px 8px;">↻ BD Courier</button>
             </div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px;">
-            <div style="background:var(--card);border:1px solid var(--border);border-radius:9px;padding:7px 9px;">
-              <div style="font-size:10.5px;color:var(--muted);">Steadfast</div>
-              <strong>${qSf !== null && qSf !== undefined ? `${qSf}% (${esc(qf.steadfast_range || '—')})` : 'চেক করুন'}</strong>
+          <div class="fraud-pro-grid" style="margin-bottom:0;">
+            <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px 10px;">
+              <div class="fpt-lbl">Steadfast</div>
+              <div style="font-size:17px;font-weight:800;color:${qSfCol};">${qSf !== null ? qSf + '%' : '—'}</div>
+              <div class="fpt-sub">${qSf !== null ? esc(qf.steadfast_range || 'চেক সম্পন্ন') : 'ট্যাপ করুন'}</div>
             </div>
-            <div style="background:var(--card);border:1px solid var(--border);border-radius:9px;padding:7px 9px;">
-              <div style="font-size:10.5px;color:var(--muted);">BD Courier</div>
-              <strong>${qBd !== null && qBd !== undefined ? `${qBd}% (${qf.delivered}/${qf.total_parcels})` : 'চেক করুন'}</strong>
+            <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px 10px;">
+              <div class="fpt-lbl">BD Courier</div>
+              <div style="font-size:17px;font-weight:800;color:${qBdCol};">${qBd !== null ? qBd + '%' : '—'}</div>
+              <div class="fpt-sub">${qBd !== null ? `${qf.delivered}/${qf.total_parcels} ডেলিভারি` : 'ট্যাপ করুন'}</div>
             </div>
           </div>
         </div>
 
-        <button class="btn-primary-full" id="btn-qv-open-detail">সম্পূর্ণ অর্ডার ডিটেইলস খুলুন →</button>
+        <button class="btn-primary-full" id="btn-qv-open-detail">সম্পূর্ণ অর্ডার ডিটেইলস ও কন্ট্রোল →</button>
       </div></div>`;
     }
 
@@ -1617,6 +1657,7 @@
         <div class="line-row" style="cursor:pointer;" id="act-edit-order"><span>✏️ অর্ডার এডিট করুন</span><span>›</span></div>
         <div class="line-row" style="cursor:pointer;" id="act-toggle-block"><span>${isB ? '✅ আনব্লক করুন' : '🚫 কাস্টমার ব্লক করুন'}</span><span>›</span></div>
         ${o.has_courier ? `<div class="line-row" style="cursor:pointer;color:#ef4444;" id="act-reset-courier"><span>↺ কুরিয়ার তথ্য রিসেট</span><span>›</span></div>` : ''}
+        <div class="line-row" style="cursor:pointer;color:#ef4444;" id="act-trash-order"><span>🗑️ ট্র্যাশে পাঠান</span><span>›</span></div>
       </div></div>`;
     }
 
@@ -2095,6 +2136,32 @@
       else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
       toast('সম্পূর্ণ অর্ডার ডিটেইলস কপি হয়েছে ✓');
     };
+    if (g('btn-qv-pixel') && state.quickViewOrder) g('btn-qv-pixel').onclick = async () => {
+      const q = state.quickViewOrder;
+      const msg = q.pixel_sent
+        ? `অর্ডার #${q.id}-এর Purchase Pixel আগেই পাঠানো হয়েছে! আবার পাঠাতে চান?`
+        : `অর্ডার #${q.id}-এর Purchase ইভেন্ট Meta/TikTok Pixel-এ পাঠাতে চান?`;
+      if (!confirm(msg)) return;
+      const btn = g('btn-qv-pixel');
+      if (btn) btn.style.opacity = '0.5';
+      try {
+        const res = await api(`/orders/${q.id}/pixel`, { method: 'POST', silent: true });
+        q.pixel_sent = true;
+        const curList = (state.cache.orders[ordersKey()] && state.cache.orders[ordersKey()].orders) || [];
+        const cachedOrd = curList.find(x => String(x.id) === String(q.id));
+        if (cachedOrd) cachedOrd.pixel_sent = true;
+        if (btn) {
+          btn.classList.remove('blue'); btn.classList.add('green');
+          btn.innerHTML = '<span style="font-size:16px;">📣</span>Pixel ✓';
+          btn.style.opacity = '1';
+        }
+        ROOT.querySelectorAll(`[data-card-px="${q.id}"]`).forEach(el => { el.style.display = ''; });
+        toast(res.message || 'Meta/TikTok Pixel পাঠানো হয়েছে ✓');
+      } catch (e) {
+        if (btn) btn.style.opacity = '1';
+        toast(e.message);
+      }
+    };
     if (g('btn-qv-open-detail') && state.quickViewOrder) g('btn-qv-open-detail').onclick = () => {
       const id = state.quickViewOrder.id;
       state.modal = null; state.quickViewOrder = null;
@@ -2169,8 +2236,51 @@
     };
     if (g('btn-save-inline-note') && state.detailOrder) g('btn-save-inline-note').onclick = async () => {
       const note = g('detail-inline-note')?.value || '';
-      try { await api(`/orders/${state.detailOrder.id}/note`, { method: 'POST', body: { note } }); state.detailOrder.note = note; toast('অ্যাডমিন নোট সেভ ✓'); render(); }
-      catch (e) { toast(e.message); }
+      const btn = g('btn-save-inline-note');
+      if (btn) btn.textContent = '...';
+      try {
+        await api(`/orders/${state.detailOrder.id}/note`, { method: 'POST', body: { note }, silent: true });
+        state.detailOrder.note = note;
+        const slot = g('detail-hero-note-slot');
+        if (slot) slot.innerHTML = note ? `<div class="hero-admin-note">📝 অ্যাডমিন নোট: ${esc(note)}</div>` : '';
+        toast('অ্যাডমিন নোট সেভ ✓');
+      } catch (e) { toast(e.message); }
+      if (btn) btn.textContent = 'সেভ';
+    };
+    if (g('btn-detail-quick-pack') && state.detailOrder) g('btn-detail-quick-pack').onclick = async () => {
+      const o = state.detailOrder;
+      const next = !o.packed;
+      const btn = g('btn-detail-quick-pack');
+      if (btn) btn.style.opacity = '0.5';
+      try {
+        await api(`/orders/${o.id}/packing`, { method: 'POST', body: { packed: next, packing_note: o.packing_note || '' }, silent: true });
+        o.packed = next;
+        if (btn) {
+          btn.classList.toggle('packed', next);
+          btn.textContent = next ? '📦 Packed ✓' : '⬜ Pack';
+          btn.style.opacity = '1';
+        }
+        ROOT.querySelectorAll(`[data-eye-track="${o.id}"]`).forEach(el => {
+          el.dataset.eyePacked = next ? '1' : '0';
+          el.classList.toggle('packed', next);
+        });
+        toast(next ? 'প্যাকিং সম্পন্ন ✓' : 'প্যাকিং আনমার্ক ✓');
+      } catch (e) {
+        if (btn) btn.style.opacity = '1';
+        toast(e.message);
+      }
+    };
+    ROOT.querySelectorAll('[data-open-rel-order]').forEach(r => r.onclick = () => {
+      openOrderDetail(r.dataset.openRelOrder);
+    });
+    if (g('act-trash-order') && state.detailOrder) g('act-trash-order').onclick = async () => {
+      if (!confirm(`অর্ডার #${state.detailOrder.id} ট্র্যাশে পাঠাবেন?`)) return;
+      try {
+        await api('/orders/bulk', { method: 'POST', body: { ids: [state.detailOrder.id], action: 'trash' } });
+        state.modal = null; state.detailOrder = null;
+        toast('অর্ডার ট্র্যাশে পাঠানো হয়েছে ✓');
+        render(); refreshOrdersBackground(false);
+      } catch (e) { toast(e.message); }
     };
     if (g('btn-check-fraud')) g('btn-check-fraud').onclick = async () => {
       try { state.detailOrder.fraud = await api(`/fraud-check?phone=${encodeURIComponent(g('btn-check-fraud').dataset.phone)}&refresh=1&source=steadfast`); state.detailFraudOpen = true; render(); toast('Steadfast স্কোর আপডেট ✓'); }
@@ -2316,13 +2426,13 @@
       if (r.fraud) state.formFraudRes = r.fraud;
       if (Array.isArray(p.items) && p.items.length) state.formDraft.items = p.items;
     };
-    const runStage2Ai = (msg) => {
+    const runStage2Ai = (msg, isRetry) => {
       if (!msg) return;
       state.aiCanRetry = false;
       state.aiBannerDone = false;
       state.aiBannerMsg = '🤖 AI পণ্য ও দাম মিলিয়ে দেখছে... ফর্মে কাজ চালিয়ে যান — আপনি যা বদলাবেন, AI তা বদলাবে না।';
       render();
-      api('/ai/parse', { method: 'POST', body: { message: msg, stage: 'ai' }, silent: true }).then(r2 => {
+      api('/ai/parse', { method: 'POST', body: { message: msg, stage: 'ai', retry: !!isRetry }, silent: true }).then(r2 => {
         if (state.modal !== 'new_order') return;
         syncDraftFromDom();
         applyAiParsed(r2, true);
@@ -2343,7 +2453,7 @@
     };
     if (g('btn-ai-retry')) g('btn-ai-retry').onclick = () => {
       syncDraftFromDom();
-      runStage2Ai((state.formDraft && state.formDraft.raw_message) || '');
+      runStage2Ai((state.formDraft && state.formDraft.raw_message) || '', true);
     };
     if (g('btn-ai-parse')) g('btn-ai-parse').onclick = async () => {
       const msg = (g('ai-msg-input')?.value || '').trim(); if (!msg) return toast('মেসেজ পেস্ট করুন');
@@ -2599,13 +2709,21 @@
       render();
     });
     if (g('set-dark-theme')) g('set-dark-theme').onchange = e => { applyTheme(e.target.checked ? 'dark' : 'light'); };
+    if (g('sw-site-down')) g('sw-site-down').onchange = e => {
+      const on = !!e.target.checked;
+      if (window.SSBPNative && window.SSBPNative.setSiteDownAlert) window.SSBPNative.setSiteDownAlert(on);
+      toast(on ? 'সাইট ডাউন অ্যালার্ট চালু ✓' : 'সাইট ডাউন অ্যালার্ট বন্ধ');
+    };
+    if (g('btn-open-notifs-3')) g('btn-open-notifs-3').onclick = () => { state.unreadNotifs = 0; state.nav = 'notifs'; state.notifTab = 'settings'; render(); };
     if (g('btn-save-app-settings')) g('btn-save-app-settings').onclick = () => {
       state.appSettings = Object.assign({}, state.appSettings, {
         ordersPerPage: Number(g('set-per-page')?.value || 15),
         defaultShipDhaka: Number(g('set-ship-dhk')?.value || 70),
         defaultShipOutside: Number(g('set-ship-out')?.value || 120),
         rotateHeroWidget: !!g('set-rot-hw')?.checked,
+        showCardNotes: !!g('set-show-notes')?.checked,
         rotateCardNotes: !!g('set-rot-note')?.checked,
+        compactCards: !!g('set-compact')?.checked,
       });
       state.perPage = state.appSettings.ordersPerPage;
       localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(state.appSettings));

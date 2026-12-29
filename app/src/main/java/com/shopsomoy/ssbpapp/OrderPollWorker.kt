@@ -134,8 +134,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 } else if (respCode >= 500) {
                     val streak = prefs.getInt("site_fail_streak", 0) + 1
                     prefs.edit().putInt("site_fail_streak", streak).apply()
-                    if (streak == 2) {
-                        showOrderNotification(ctx, "⚠️ সাইট অফলাইন / সার্ভার এরর ($respCode)", "আপনার ওয়েবসাইটে সার্ভার সমস্যা দেখা দিয়েছে — দ্রুত চেক করুন।", "order")
+                    if (streak == 2 && prefs.getBoolean("alert_site_down", true)) {
+                        showOrderNotification(ctx, "🚨 সাইট ডাউন / সার্ভার এরর ($respCode)", "আপনার ওয়েবসাইটে সার্ভার সমস্যা দেখা দিয়েছে — দ্রুত চেক করুন।", "order")
                     }
                 }
                 conn.disconnect()
@@ -143,8 +143,8 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             } catch (_: Exception) {
                 val streak = prefs.getInt("site_fail_streak", 0) + 1
                 prefs.edit().putInt("site_fail_streak", streak).apply()
-                if (streak == 3) {
-                    showOrderNotification(ctx, "⚠️ সাইটে সংযোগ পাওয়া যাচ্ছে না", "আপনার ওয়েবসাইট অফলাইন বা হোস্টিংয়ে সমস্যা হতে পারে।", "order")
+                if (streak == 3 && prefs.getBoolean("alert_site_down", true)) {
+                    showOrderNotification(ctx, "🚨 সাইটে সংযোগ পাওয়া যাচ্ছে না", "আপনার ওয়েবসাইট অফলাইন বা হোস্টিংয়ে সমস্যা হতে পারে।", "order")
                 }
                 return false
             }
