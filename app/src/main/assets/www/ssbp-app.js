@@ -528,6 +528,19 @@
       render();
       refreshOrdersBackground(false);
       startSmartPolling();
+      // Anti-Piracy Direct Server Verification: confirms the connected domain holds a genuine SSBP license
+      try {
+        const storeHost = new URL(state.session.siteUrl).hostname;
+        fetch('https://ss.shopsomoy.com/wp-json/ssbp/v1/app-verify-domain', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ domain: storeHost }),
+        }).then(r => r.ok ? r.json() : null).then(vr => {
+          if (vr && vr.valid === false) {
+            renderLicenseLocked('এই ডোমেইনে বৈধ SS Business Pro লাইসেন্স অ্যাক্টিভ নেই। বৈধ লাইসেন্স ছাড়া মোবাইল অ্যাপ ব্যবহার করা যাবে না।');
+          }
+        }).catch(() => {});
+      } catch (_) {}
       setTimeout(() => {
         refreshProductsBackground(true);
         api('/categories', { silent: true }).then(r => { state.cache.categories = r.categories || []; saveCache(); }).catch(() => {});
