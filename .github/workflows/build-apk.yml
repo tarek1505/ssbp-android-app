@@ -69,5 +69,5 @@ jobs:
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SS-Business-Pro-v8.3-APK
+          name: SS-Business-Pro-v8.4-APK
           path: app/build/outputs/apk/release/app-release.apk
