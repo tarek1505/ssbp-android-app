@@ -111,10 +111,73 @@
     ajaxProducts: [],
     ajaxProdQuery: '',
     formFraudRes: null,
+    // SS AI Chat Cross-Sell & Live Inbox (100% independent from SSBP WP plugin)
+    chatKey: '',
+    chatSiteUrl: '',
+    chatMeta: readJson('ssac_chat_meta_v1', null),
+    chatStats: { total_chats: 0, total_orders: 0, needs_human: 0, unread: 0 },
+    chatSessions: [],
+    chatFilter: 'all',          // all | human | ordered
+    chatSearch: '',
+    chatLoading: false,
+    chatShowConnectForm: false,
+    chatConnectErr: '',
+    chatConnecting: false,
+    chatActiveSession: null,    // session object when inside a conversation
+    chatMessages: [],
+    chatLastMsgId: 0,
+    chatSeenIds: {},
+    chatSending: false,
   };
 
   let pollTimer = null;
   let searchDebounce = null;
+  let chatPollTimer = null;
+  let chatSearchDebounce = null;
+
+  // SecureStorage helpers (Android KeyStore AES-256-GCM via SSBPNative + safe fallback)
+  function ssacReadSecure(k) {
+    try {
+      if (window.SSBPNative && window.SSBPNative.getSecureKey) {
+        const v = String(window.SSBPNative.getSecureKey(k) || '');
+        if (v) return v;
+      }
+    } catch (_) {}
+    try { return localStorage.getItem('ssac_sec_' + k) || ''; } catch (_) { return ''; }
+  }
+  function ssacWriteSecure(k, v) {
+    try {
+      if (window.SSBPNative && window.SSBPNative.saveSecureKey) {
+        window.SSBPNative.saveSecureKey(k, String(v || ''));
+      }
+    } catch (_) {}
+    try {
+      if (v) localStorage.setItem('ssac_sec_' + k, String(v));
+      else localStorage.removeItem('ssac_sec_' + k);
+    } catch (_) {}
+  }
+  function ssacDeleteSecure(k) {
+    try {
+      if (window.SSBPNative && window.SSBPNative.deleteSecureKey) {
+        window.SSBPNative.deleteSecureKey(k);
+      }
+    } catch (_) {}
+    try { localStorage.removeItem('ssac_sec_' + k); } catch (_) {}
+  }
+
+  state.chatKey = ssacReadSecure('ssac_app_key');
+  state.chatSiteUrl = ssacReadSecure('ssac_site_url');
+
+  // Native CORS-proof HTTP Bridge callback registry
+  const nativeHttpPending = {};
+  let nativeHttpSeq = 1;
+  window.__ssbpNativeHttpDone = function (reqId, jsonStr) {
+    const entry = nativeHttpPending[reqId];
+    if (!entry) return;
+    delete nativeHttpPending[reqId];
+    try { entry.resolve(JSON.parse(jsonStr)); }
+    catch (_) { entry.resolve({ ok: false, status: 0, body: '', error: 'অবৈধ সার্ভার উত্তর' }); }
+  };
 
   // Load sound config from Native
   try {
@@ -228,6 +291,10 @@
     if (!state.session || state.licenseLocked) return;
     runPollOnce();
     if (state.nav === 'home' && !state.detailOrder && !state.modal) refreshOrdersBackground(true);
+    if (state.chatKey) {
+      if (state.nav === 'chat' && state.chatActiveSession) ssacPollMessages(true);
+      else ssacLoadSessions(true);
+    }
   };
 
   function applyTheme(key) {
@@ -326,7 +393,8 @@
 
   window.onNativeBack = function () {
     if (state.modal) { state.modal = null; render(); return true; }
-    if (state.detailOrder) { state.detailOrder = null; render(); refreshOrdersBackground(); return true; }
+    if (state.detailOrder) { state.detailOrder = null; render(); if (state.nav === 'home') refreshOrdersBackground(); return true; }
+    if (state.nav === 'chat' && state.chatActiveSession) { ssacCloseThread(); return true; }
     if (state.nav === 'products' && state.productSub !== 'list') { state.productSub = 'list'; render(); return true; }
     if (state.nav === 'tools' && state.toolSub !== 'grid') { state.toolSub = 'grid'; render(); return true; }
     if (state.nav !== 'home' && state.session) { state.nav = 'home'; render(); refreshOrdersBackground(); return true; }
@@ -528,6 +596,10 @@
       render();
       refreshOrdersBackground(false);
       startSmartPolling();
+      startChatPolling();
+      if (state.chatKey) {
+        setTimeout(() => { ssacLoadSessions(true); }, 900);
+      }
       // Anti-Piracy Direct Server Verification: confirms the connected domain holds a genuine SSBP license
       try {
         const storeHost = new URL(state.session.siteUrl).hostname;
@@ -1816,11 +1888,654 @@
     return `<div class="suggest-list">${rows.join('')}</div>`;
   }
 
+  // ==================== SS AI CHAT CROSS-SELL & LIVE INBOX MODULE ====================
+
+  function ssacBaseUrl(overrideUrl) {
+    const raw = overrideUrl || state.chatSiteUrl || (state.boot && state.boot.site_url) || (state.session && state.session.siteUrl) || '';
+    return normalizeSiteUrl(raw);
+  }
+
+  function ssacAdminName() {
+    const u = (state.boot && state.boot.user) || {};
+    return String(u.name || u.display_name || u.login || u.username || 'সাপোর্ট অ্যাডমিন').trim() || 'সাপোর্ট অ্যাডমিন';
+  }
+
+  async function ssacRequest(method, path, body = null, opts = {}) {
+    const key = opts.key || state.chatKey;
+    const base = ssacBaseUrl(opts.siteUrl);
+    if (!base) throw new Error('স্টোর URL পাওয়া যায়নি।');
+    if (!key) throw new Error('SS AI Chat Secret Code পাওয়া যায়নি।');
+
+    const sep = path.includes('?') ? '&' : '?';
+    const url = `${base}/wp-json/ssac/v1/app${path}${sep}_t=${Date.now()}`;
+    const headers = {
+      'X-SSAC-App-Key': key,
+      'Authorization': 'Bearer ' + key,
+      'Cache-Control': 'no-cache',
+    };
+    const bodyStr = body ? JSON.stringify(body) : '';
+    if (!opts.silent) setBusy(true);
+
+    try {
+      let status = 0, ok = false, rawText = '', netErr = '';
+      if (window.SSBPNative && window.SSBPNative.nativeHttp) {
+        const reqId = 'ssac_' + (nativeHttpSeq++) + '_' + Date.now();
+        const res = await new Promise((resolve) => {
+          nativeHttpPending[reqId] = { resolve };
+          setTimeout(() => {
+            if (nativeHttpPending[reqId]) {
+              delete nativeHttpPending[reqId];
+              resolve({ ok: false, status: 0, body: '', error: 'সার্ভার থেকে উত্তর আসতে দেরি হচ্ছে।' });
+            }
+          }, 22000);
+          window.SSBPNative.nativeHttp(reqId, method, url, JSON.stringify(headers), bodyStr);
+        });
+        status = Number(res.status || 0);
+        ok = !!res.ok;
+        rawText = String(res.body || '');
+        netErr = String(res.error || '');
+      } else {
+        const fetchOpts = {
+          method,
+          cache: 'no-store',
+          headers: body ? Object.assign({ 'Content-Type': 'application/json' }, headers) : headers,
+          body: body ? bodyStr : undefined,
+        };
+        const r = await fetch(url, fetchOpts);
+        status = r.status;
+        ok = r.ok;
+        rawText = await r.text();
+      }
+
+      let data = {};
+      try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
+
+      if (!ok) {
+        if (status === 404) throw new Error('এই সাইটে SS AI Chat প্লাগইন ইনস্টল বা চালু নেই।');
+        if (status === 401 || status === 403) throw new Error('Secret Code সঠিক নয় অথবা SS AI Chat-এ Mobile API চালু নেই।');
+        if (status === 0) throw new Error(netErr || 'ইন্টারনেট বা সার্ভার সংযোগ ব্যর্থ হয়েছে।');
+        throw new Error(data.message || `সার্ভার ত্রুটি (HTTP ${status})`);
+      }
+      return data;
+    } finally {
+      if (!opts.silent) setBusy(false);
+    }
+  }
+
+  function ssacUpdateNavBadge() {
+    const unread = Number((state.chatStats && state.chatStats.unread) || 0);
+    const badge = document.getElementById('ssac-nav-badge');
+    if (badge) {
+      if (state.chatKey && unread > 0) {
+        badge.textContent = unread > 99 ? '99+' : String(unread);
+        badge.style.display = 'inline-flex';
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+  }
+
+  async function ssacConnect(rawKey, rawSiteUrl) {
+    const key = String(rawKey || '').trim();
+    const siteOverride = rawSiteUrl ? normalizeSiteUrl(rawSiteUrl) : '';
+    if (!key || !key.startsWith('ssac_')) {
+      state.chatConnectErr = 'সঠিক Secret Code দিন (ssac_ দিয়ে শুরু হবে)।';
+      render();
+      return;
+    }
+    state.chatConnectErr = '';
+    state.chatConnecting = true;
+    render();
+    try {
+      const ping = await ssacRequest('GET', '/ping', null, { key, siteUrl: siteOverride });
+      if (!ping || !ping.ok) throw new Error('ভেরিফিকেশন ব্যর্থ হয়েছে।');
+      state.chatKey = key;
+      state.chatSiteUrl = siteOverride || ssacBaseUrl('');
+      state.chatMeta = {
+        store: ping.store || (state.boot && state.boot.shop_name) || 'SS AI Chat',
+        assistant_name: ping.assistant_name || 'AI Assistant',
+        version: ping.version || '2.1.0',
+        license_active: !!ping.license_active,
+        license_status: ping.license_status || '',
+        admin_timeout_minutes: Number(ping.admin_timeout_minutes || 2),
+      };
+      state.chatStats = ping.stats || state.chatStats;
+      ssacWriteSecure('ssac_app_key', state.chatKey);
+      ssacWriteSecure('ssac_site_url', state.chatSiteUrl);
+      try { localStorage.setItem('ssac_chat_meta_v1', JSON.stringify(state.chatMeta)); } catch (_) {}
+      state.chatShowConnectForm = false;
+      state.chatConnecting = false;
+      toast('SS AI Chat সফলভাবে কানেক্ট হয়েছে ✓');
+      render();
+      await ssacLoadSessions(false);
+    } catch (e) {
+      state.chatConnecting = false;
+      state.chatConnectErr = e.message || 'কানেক্ট করা যায়নি।';
+      render();
+    }
+  }
+
+  function ssacDisconnect() {
+    if (!confirm('SS AI Chat ডিসকানেক্ট করবেন? আপনার SS Business Pro অর্ডার ও অন্য সব ফিচার আগের মতোই চালু থাকবে।')) return;
+    ssacDeleteSecure('ssac_app_key');
+    ssacDeleteSecure('ssac_site_url');
+    try { localStorage.removeItem('ssac_chat_meta_v1'); } catch (_) {}
+    state.chatKey = '';
+    state.chatSiteUrl = '';
+    state.chatMeta = null;
+    state.chatSessions = [];
+    state.chatStats = { total_chats: 0, total_orders: 0, needs_human: 0, unread: 0 };
+    state.chatActiveSession = null;
+    state.chatMessages = [];
+    state.chatLastMsgId = 0;
+    state.chatSeenIds = {};
+    state.chatShowConnectForm = false;
+    state.chatConnectErr = '';
+    toast('SS AI Chat ডিসকানেক্ট হয়েছে');
+    render();
+  }
+
+  async function ssacLoadSessions(silent = true) {
+    if (!state.chatKey || state.licenseLocked) return;
+    if (!silent) { state.chatLoading = true; if (state.nav === 'chat' && !state.chatActiveSession) render(); }
+    try {
+      const q = `?filter=${encodeURIComponent(state.chatFilter)}&s=${encodeURIComponent(state.chatSearch || '')}`;
+      const res = await ssacRequest('GET', `/sessions${q}`, null, { silent });
+      if (res && res.ok) {
+        state.chatStats = res.stats || state.chatStats;
+        state.chatSessions = Array.isArray(res.sessions) ? res.sessions : [];
+        ssacUpdateNavBadge();
+        if (state.nav === 'chat' && !state.chatActiveSession) {
+          const inp = document.getElementById('ssac-search-input');
+          const focused = inp && document.activeElement === inp;
+          state.chatLoading = false;
+          if (focused) {
+            const listWrap = document.getElementById('ssac-session-list-wrap');
+            if (listWrap) {
+              listWrap.innerHTML = renderChatSessionItemsHtml();
+              bindChatSessionItemEvents();
+            }
+          } else {
+            render();
+          }
+        }
+      }
+    } catch (e) {
+      state.chatLoading = false;
+      if (!silent) { toast(e.message); if (state.nav === 'chat') render(); }
+    }
+  }
+
+  function ssacFormatMessageHtml(m) {
+    if (m.type === 'divider') {
+      return `<div class="ssac-divider-pill">${esc(m.content || 'কাস্টমার নতুন চ্যাট শুরু করেছেন')}</div>`;
+    }
+    const sender = m.sender === 'admin' ? 'admin' : (m.sender === 'ai' ? 'ai' : 'customer');
+    const who = sender === 'admin'
+      ? `👤 ${esc(m.sender_name || 'অ্যাডমিন')}`
+      : (sender === 'ai'
+        ? `🤖 ${esc(m.sender_name || (state.chatMeta && state.chatMeta.assistant_name) || 'AI')}`
+        : `👤 ${esc(m.sender_name || (state.chatActiveSession && state.chatActiveSession.visitor_name) || 'কাস্টমার')}`);
+    const tLabel = m.time_label ? ` · ${esc(m.time_label)}` : '';
+    const prods = Array.isArray(m.products) ? m.products : [];
+    const prodHtml = prods.length > 0 ? `<div class="ssac-prod-list">${prods.map(p => {
+      const pUrl = p.url || '';
+      const pImg = p.image || p.thumb || '';
+      const pPrice = p.price_label || (p.price ? fmtTk(p.price) : '');
+      return `<div class="ssac-prod-card" data-ssac-open-url="${esc(pUrl)}">
+        ${pImg ? `<img class="ssac-prod-img" src="${esc(pImg)}" alt="">` : `<div class="ssac-prod-img">🛍️</div>`}
+        <div class="ssac-prod-info">
+          <div class="ssac-prod-name">${esc(p.name || 'পণ্য')}</div>
+          ${pPrice ? `<div class="ssac-prod-price">${esc(pPrice)}</div>` : ''}
+        </div>
+        ${pUrl ? `<span style="font-size:13px;color:var(--muted);">↗</span>` : ''}
+      </div>`;
+    }).join('')}</div>` : '';
+
+    const prefix = m.type === 'voice' ? '🎙️ ' : '';
+    return `<div class="ssac-mrow ${sender}" data-ssac-mid="${m.id}">
+      <div class="ssac-mwho">${who}${tLabel}</div>
+      <div class="ssac-mbub">${prefix}${esc(m.content || '')}</div>
+      ${prodHtml}
+    </div>`;
+  }
+
+  async function ssacOpenSession(sid) {
+    const found = (state.chatSessions || []).find(s => Number(s.id) === Number(sid));
+    state.chatActiveSession = found ? Object.assign({}, found) : { id: Number(sid), visitor_name: `ভিজিটর #${sid}`, mode: 'ai' };
+    state.chatMessages = [];
+    state.chatLastMsgId = 0;
+    state.chatSeenIds = {};
+    render();
+    await ssacPollMessages(false);
+  }
+
+  function ssacCloseThread() {
+    state.chatActiveSession = null;
+    state.chatMessages = [];
+    state.chatLastMsgId = 0;
+    state.chatSeenIds = {};
+    render();
+    ssacLoadSessions(true);
+  }
+
+  async function ssacPollMessages(incremental = true) {
+    if (!state.chatKey || !state.chatActiveSession || state.nav !== 'chat') return;
+    const sid = Number(state.chatActiveSession.id);
+    const sinceId = incremental ? state.chatLastMsgId : 0;
+    try {
+      const res = await ssacRequest('GET', `/sessions/${sid}/messages?since_id=${sinceId}`, null, { silent: incremental });
+      if (!res || !res.ok || !state.chatActiveSession || Number(state.chatActiveSession.id) !== sid) return;
+
+      if (res.session) {
+        const prevMode = state.chatActiveSession.mode;
+        state.chatActiveSession = Object.assign({}, state.chatActiveSession, res.session);
+        // Sync mode switch visually in-place without rebuilding composer
+        if (incremental && prevMode !== state.chatActiveSession.mode) {
+          ssacSyncModeToggleDom(state.chatActiveSession.mode);
+        }
+      }
+
+      const incoming = Array.isArray(res.messages) ? res.messages : [];
+      const added = [];
+      for (const m of incoming) {
+        const mid = Number(m.id || 0);
+        if (mid > 0 && state.chatSeenIds[mid]) continue;
+        if (mid > 0) {
+          state.chatSeenIds[mid] = true;
+          if (mid > state.chatLastMsgId) state.chatLastMsgId = mid;
+        }
+        state.chatMessages.push(m);
+        added.push(m);
+      }
+
+      if (!incremental) {
+        render();
+        const th = document.getElementById('ssac-thread');
+        if (th) th.scrollTop = th.scrollHeight;
+      } else if (added.length > 0) {
+        const th = document.getElementById('ssac-thread');
+        if (th) {
+          const empty = th.querySelector('.ssac-empty-thread');
+          if (empty) empty.remove();
+          const nearBottom = (th.scrollHeight - th.scrollTop - th.clientHeight) < 120;
+          th.insertAdjacentHTML('beforeend', added.map(ssacFormatMessageHtml).join(''));
+          bindChatProductCardEvents();
+          if (nearBottom) th.scrollTop = th.scrollHeight;
+        }
+      }
+    } catch (e) {
+      if (!incremental) toast(e.message);
+    }
+  }
+
+  function ssacSyncModeToggleDom(mode) {
+    const isAi = mode === 'ai';
+    const wrap = document.getElementById('ssac-ai-sw-wrap');
+    const chk = document.getElementById('ssac-ai-toggle');
+    const txt = document.getElementById('ssac-ai-sw-txt');
+    if (wrap) wrap.classList.toggle('off', !isAi);
+    if (chk) chk.checked = isAi;
+    if (txt) txt.textContent = isAi ? '🤖 AI চালু' : '👤 লাইভ';
+  }
+
+  async function ssacToggleMode(targetMode) {
+    if (!state.chatActiveSession) return;
+    const sid = Number(state.chatActiveSession.id);
+    const mode = targetMode === 'human' ? 'human' : 'ai';
+    state.chatActiveSession.mode = mode;
+    ssacSyncModeToggleDom(mode);
+    try {
+      const res = await ssacRequest('POST', `/sessions/${sid}/mode`, { mode }, { silent: true });
+      if (res && res.ok) {
+        state.chatActiveSession.mode = res.mode || mode;
+        ssacSyncModeToggleDom(state.chatActiveSession.mode);
+        toast(state.chatActiveSession.mode === 'ai' ? '🤖 AI অটো-রিপ্লাই চালু হয়েছে' : '👤 লাইভ অ্যাডমিন মোড চালু (AI পজ)');
+      }
+    } catch (e) {
+      toast(e.message);
+      ssacPollMessages(false);
+    }
+  }
+
+  async function ssacSendReply(rawText) {
+    if (!state.chatActiveSession || state.chatSending) return;
+    const text = String(rawText || '').trim();
+    if (!text) return;
+    const sid = Number(state.chatActiveSession.id);
+    const inp = document.getElementById('ssac-reply-input');
+    const btn = document.getElementById('ssac-reply-send');
+    state.chatSending = true;
+    if (btn) btn.disabled = true;
+    try {
+      const adminName = ssacAdminName();
+      const res = await ssacRequest('POST', `/sessions/${sid}/reply`, { message: text, admin_name: adminName }, { silent: true });
+      if (res && res.ok) {
+        if (inp) inp.value = '';
+        state.chatActiveSession.mode = res.mode || 'human';
+        ssacSyncModeToggleDom(state.chatActiveSession.mode);
+        const mid = Number(res.message_id || 0);
+        const msgObj = {
+          id: mid || Date.now(),
+          sender: 'admin',
+          sender_name: res.sender_name || adminName,
+          sender_avatar: res.sender_avatar || '',
+          type: 'text',
+          content: text,
+          products: [],
+          time_label: res.time_label || '',
+        };
+        if (mid > 0) {
+          state.chatSeenIds[mid] = true;
+          if (mid > state.chatLastMsgId) state.chatLastMsgId = mid;
+        }
+        state.chatMessages.push(msgObj);
+        const th = document.getElementById('ssac-thread');
+        if (th) {
+          const empty = th.querySelector('.ssac-empty-thread');
+          if (empty) empty.remove();
+          th.insertAdjacentHTML('beforeend', ssacFormatMessageHtml(msgObj));
+          th.scrollTop = th.scrollHeight;
+        }
+      }
+    } catch (e) {
+      toast(e.message || 'রিপ্লাই পাঠানো যায়নি');
+    } finally {
+      state.chatSending = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function ssacDeleteSession(sid) {
+    if (!confirm('এই চ্যাট সেশনটি স্থায়ীভাবে ডিলিট করবেন?')) return;
+    try {
+      await ssacRequest('DELETE', `/sessions/${Number(sid)}`);
+      toast('চ্যাট ডিলিট হয়েছে ✓');
+      ssacCloseThread();
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  function startChatPolling() {
+    clearInterval(chatPollTimer);
+    let tick = 0;
+    chatPollTimer = setInterval(() => {
+      if (document.hidden || !state.session || state.licenseLocked || !state.chatKey) return;
+      tick++;
+      if (state.nav === 'chat') {
+        if (state.chatActiveSession) ssacPollMessages(true);
+        else ssacLoadSessions(true);
+      } else if (tick % 5 === 0) {
+        // Gentle unread badge sync every ~20s while on other tabs
+        ssacLoadSessions(true);
+      }
+    }, 4000);
+  }
+
+  function renderChatSessionItemsHtml() {
+    if (state.chatLoading && state.chatSessions.length === 0) {
+      return `<div class="tab-loading-shimmer">চ্যাট লোড হচ্ছে...</div>`;
+    }
+    if (!state.chatSessions || state.chatSessions.length === 0) {
+      return `<div class="empty-state" style="padding:36px 18px;">
+        <div style="font-size:34px;margin-bottom:8px;">💬</div>
+        <div style="font-weight:700;margin-bottom:4px;">কোনো চ্যাট পাওয়া যায়নি</div>
+        <div style="font-size:12px;color:var(--muted);">নতুন কাস্টমার মেসেজ করলে এখানে সাথে সাথে দেখা যাবে।</div>
+      </div>`;
+    }
+    return state.chatSessions.map(s => {
+      const name = s.visitor_name || `ভিজিটর #${s.id}`;
+      const initial = name.trim().charAt(0).toUpperCase() || 'C';
+      const unread = Number(s.unread_admin || 0);
+      const isHuman = s.mode === 'human';
+      return `<div class="ssac-session-card ${unread > 0 ? 'has-unread' : ''}" data-ssac-open="${s.id}">
+        <div class="ssac-av">${esc(initial)}${s.online ? '<span class="ssac-online-dot"></span>' : ''}</div>
+        <div class="ssac-sbody">
+          <div class="ssac-srow1">
+            <span class="ssac-sname">${esc(name)}</span>
+            <span class="ssac-stime">${esc(s.time_ago || '')}</span>
+          </div>
+          <div class="ssac-sprev">${s.visitor_phone ? `📞 ${esc(s.visitor_phone)} · ` : ''}${esc(s.preview || 'কোনো মেসেজ নেই')}</div>
+          <div class="ssac-stags">
+            <span class="ssac-tag ${isHuman ? 'human' : 'ai'}">${isHuman ? '👤 লাইভ' : '🤖 AI'}</span>
+            ${s.needs_human ? `<span class="ssac-tag help">🆘 সাহায্য</span>` : ''}
+            ${s.order_id ? `<span class="ssac-tag order" data-ssac-order="${s.order_id}">🛒 অর্ডার #${s.order_id}</span>` : ''}
+            ${unread > 0 ? `<span class="ssac-tag unread">${unread}</span>` : ''}
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderChatView() {
+    // 1. LOCKED CROSS-SELL PROMO SCREEN (Default when SS AI Chat not connected)
+    if (!state.chatKey) {
+      const defaultSite = ssacBaseUrl('');
+      return `<div class="detail-view-anim">
+        <div class="ssac-promo-hero">
+          <div class="ssac-promo-orb">🤖</div>
+          <div class="ssac-promo-badge">✨ অ্যাড-অন প্লাগইন · আলাদা লাইসেন্স</div>
+          <h2 class="ssac-promo-title">SS AI Chat — ২৪/৭ AI সেলস অ্যাসিস্ট্যান্ট</h2>
+          <p class="ssac-promo-sub">আপনার WooCommerce সাইটে বাংলা টেক্সট ও ভয়েস চ্যাট, অটো অর্ডার ও লাইভ সাপোর্ট — সরাসরি এই অ্যাপ থেকেই!</p>
+        </div>
+        <div class="page-body" style="padding-bottom:96px;">
+          <div class="ssac-benefit-grid">
+            <div class="ssac-benefit-item">
+              <span class="ssac-benefit-ico">🎙️</span>
+              <div class="ssac-benefit-ttl">বাংলা টেক্সট ও ভয়েস AI</div>
+              <div class="ssac-benefit-desc">কাস্টমারের ভয়েস ও মেসেজ বুঝে ২৪/৭ সাথে সাথে উত্তর দেয়।</div>
+            </div>
+            <div class="ssac-benefit-item">
+              <span class="ssac-benefit-ico">🛒</span>
+              <div class="ssac-benefit-ttl">ইন-চ্যাট অটো অর্ডার</div>
+              <div class="ssac-benefit-desc">চ্যাটের ভেতরেই প্রোডাক্ট কার্ড দেখিয়ে অর্ডার কনফার্ম করে।</div>
+            </div>
+            <div class="ssac-benefit-item">
+              <span class="ssac-benefit-ico">👤</span>
+              <div class="ssac-benefit-ttl">১-ট্যাপ AI / লাইভ সুইচ</div>
+              <div class="ssac-benefit-desc">যেকোনো সময় AI পজ করে নিজেই লাইভ রিপ্লাই দিন।</div>
+            </div>
+            <div class="ssac-benefit-item">
+              <span class="ssac-benefit-ico">📲</span>
+              <div class="ssac-benefit-ttl">একই অ্যাপে সব কন্ট্রোল</div>
+              <div class="ssac-benefit-desc">অর্ডার, কুরিয়ার ও লাইভ চ্যাট — সবকিছু এক জায়গায়।</div>
+            </div>
+          </div>
+
+          <button class="ssac-btn-connect" id="btn-ssac-toggle-connect">🔑 Secret Code দিয়ে কানেক্ট করুন</button>
+          <button class="ssac-btn-buy" id="btn-ssac-buy">🌐 বিস্তারিত জানুন / কিনুন →</button>
+
+          ${state.chatShowConnectForm ? `<div class="ssac-connect-box">
+            <div style="font-size:14px;font-weight:800;margin-bottom:8px;">🔗 SS AI Chat কানেক্ট করুন</div>
+            <div class="ssac-hint-box">WP Admin → <strong>SS AI Chat → Settings → মোবাইল ও সুরক্ষা → App API</strong> থেকে আপনার <code>ssac_...</code> Secret Code কপি করে বসান।</div>
+            ${state.chatConnectErr ? `<div class="ssac-err-box">⚠️ ${esc(state.chatConnectErr)}</div>` : ''}
+            <div class="field">
+              <label>SS AI Chat Secret Code *</label>
+              <input class="input" id="ssac-key-input" type="password" placeholder="ssac_xxxxxxxxxxxxxxxx..." autocomplete="off">
+            </div>
+            <div class="field">
+              <label>স্টোর URL (অটো-ফিলড — চাইলে বদলাতে পারেন)</label>
+              <input class="input" id="ssac-site-input" type="url" value="${esc(defaultSite)}" placeholder="https://yourstore.com">
+            </div>
+            <button class="ssac-btn-connect" id="btn-ssac-verify" ${state.chatConnecting ? 'disabled' : ''}>
+              ${state.chatConnecting ? '⏳ ভেরিফাই হচ্ছে...' : '✓ ভেরিফাই ও আনলক করুন'}
+            </button>
+          </div>` : ''}
+
+          <p style="text-align:center;font-size:11.5px;color:var(--muted);margin:14px 4px 0;line-height:1.5;">
+            SS AI Chat সম্পূর্ণ আলাদা ও ঐচ্ছিক প্লাগইন — এটি ছাড়াও SS Business Pro-এর সব ফিচার স্বাভাবিকভাবে চলবে।
+          </p>
+        </div>
+      </div>`;
+    }
+
+    // 2. UNLOCKED FULL-SCREEN CONVERSATION THREAD
+    if (state.chatActiveSession) {
+      const s = state.chatActiveSession;
+      const isAi = s.mode !== 'human';
+      const cleanPhone = String(s.visitor_phone || '').replace(/[^0-9+]/g, '');
+      const waPhone = cleanPhone.startsWith('0') ? ('88' + cleanPhone) : cleanPhone.replace(/^\+/, '');
+      return `<div class="ssac-chat-screen">
+        <div class="ssac-chat-top">
+          <div class="ssac-chat-top-l">
+            <button class="ssac-back-btn" id="btn-ssac-back">←</button>
+            <div style="min-width:0;flex:1;">
+              <div class="ssac-chat-user">${esc(s.visitor_name || `ভিজিটর #${s.id}`)}</div>
+              <div class="ssac-chat-meta">
+                ${cleanPhone ? `<a href="tel:${esc(cleanPhone)}">📞 ${esc(cleanPhone)}</a>` : `<span>সেশন #${s.id}</span>`}
+                ${waPhone ? `<a href="https://wa.me/${esc(waPhone)}">💬 WA</a>` : ''}
+              </div>
+            </div>
+          </div>
+          <label class="ssac-ai-sw ${isAi ? '' : 'off'}" id="ssac-ai-sw-wrap">
+            <span class="ssac-ai-sw-txt" id="ssac-ai-sw-txt">${isAi ? '🤖 AI চালু' : '👤 লাইভ'}</span>
+            <input type="checkbox" id="ssac-ai-toggle" ${isAi ? 'checked' : ''}>
+            <span class="ssac-ai-sw-tr"></span>
+          </label>
+        </div>
+
+        <div class="ssac-chat-subbar">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${s.order_id ? `<span class="ssac-tag order" data-ssac-order="${s.order_id}">🛒 অর্ডার #${s.order_id} দেখুন</span>` : `<span style="color:var(--muted);">👤 রিপ্লাই নাম: <strong>${esc(ssacAdminName())}</strong></span>`}
+          </div>
+          <button class="btn-send-sm soft" id="btn-ssac-del-sess" style="color:#dc2626;padding:4px 9px;font-size:11px;">🗑️ ডিলিট</button>
+        </div>
+
+        <div class="ssac-thread" id="ssac-thread">
+          ${state.chatMessages.length === 0
+            ? `<div class="empty-state ssac-empty-thread" style="padding:36px 14px;">মেসেজ লোড হচ্ছে...</div>`
+            : state.chatMessages.map(ssacFormatMessageHtml).join('')}
+        </div>
+
+        <form class="ssac-composer" id="ssac-reply-form">
+          <input type="text" id="ssac-reply-input" placeholder="রিপ্লাই লিখুন (${esc(ssacAdminName())})..." autocomplete="off">
+          <button type="submit" class="ssac-send-btn" id="ssac-reply-send" ${state.chatSending ? 'disabled' : ''}>পাঠান</button>
+        </form>
+      </div>`;
+    }
+
+    // 3. UNLOCKED LIVE CHAT INBOX
+    const st = state.chatStats || {};
+    const meta = state.chatMeta || {};
+    return `<div class="detail-view-anim">
+      <div class="ssac-inbox-header">
+        <div class="ssac-inbox-top">
+          <div class="ssac-inbox-brand">
+            <div class="ssac-inbox-orb">💬</div>
+            <div style="min-width:0;">
+              <div style="font-size:15.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(meta.store || (state.boot && state.boot.shop_name) || 'SS AI Chat')}</div>
+              <div style="font-size:11px;opacity:0.88;">🤖 ${esc(meta.assistant_name || 'AI Live Inbox')}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="icon-circle-btn" id="btn-ssac-refresh" title="রিফ্রেশ">↻</button>
+            <button class="icon-circle-btn" id="btn-ssac-disconnect" title="ডিসকানেক্ট" style="font-size:13px;">🔌</button>
+          </div>
+        </div>
+
+        <div class="ssac-stats-grid">
+          <div class="ssac-stat-pill"><div class="ssac-stat-num">${st.total_chats || 0}</div><div class="ssac-stat-lbl">মোট চ্যাট</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" style="color:#fef08a;">${st.unread || 0}</div><div class="ssac-stat-lbl">আনরিড</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" style="color:#fca5a5;">${st.needs_human || 0}</div><div class="ssac-stat-lbl">সাহায্য</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" style="color:#6ee7b7;">${st.total_orders || 0}</div><div class="ssac-stat-lbl">অর্ডার</div></div>
+        </div>
+      </div>
+
+      <div class="ssac-inbox-controls">
+        <input type="search" class="ssac-search-inp" id="ssac-search-input" value="${esc(state.chatSearch)}" placeholder="🔍 নাম, ফোন বা মেসেজ খুঁজুন...">
+        <div class="ssac-filter-row">
+          <button class="ssac-fbtn ${state.chatFilter === 'all' ? 'active' : ''}" data-ssac-filter="all">সব (${st.total_chats || 0})</button>
+          <button class="ssac-fbtn ${state.chatFilter === 'human' ? 'active' : ''}" data-ssac-filter="human">🆘 সাহায্য (${st.needs_human || 0})</button>
+          <button class="ssac-fbtn ${state.chatFilter === 'ordered' ? 'active' : ''}" data-ssac-filter="ordered">🛒 অর্ডার (${st.total_orders || 0})</button>
+        </div>
+      </div>
+
+      <div class="ssac-session-list" id="ssac-session-list-wrap">
+        ${renderChatSessionItemsHtml()}
+      </div>
+    </div>`;
+  }
+
+  function bindChatProductCardEvents() {
+    ROOT.querySelectorAll('[data-ssac-open-url]').forEach(el => {
+      el.onclick = () => {
+        const u = el.dataset.ssacOpenUrl;
+        if (!u) return;
+        if (window.SSBPNative && window.SSBPNative.openExternal) window.SSBPNative.openExternal(u);
+        else window.open(u, '_blank');
+      };
+    });
+  }
+
+  function bindChatSessionItemEvents() {
+    ROOT.querySelectorAll('[data-ssac-order]').forEach(b => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const oid = Number(b.dataset.ssacOrder || 0);
+        if (oid > 0) openOrderDetail(oid);
+      };
+    });
+    ROOT.querySelectorAll('[data-ssac-open]').forEach(c => {
+      c.onclick = () => ssacOpenSession(Number(c.dataset.ssacOpen));
+    });
+  }
+
+  function bindChatEvents() {
+    const g = id => document.getElementById(id);
+    if (g('btn-ssac-toggle-connect')) g('btn-ssac-toggle-connect').onclick = () => {
+      state.chatShowConnectForm = !state.chatShowConnectForm;
+      state.chatConnectErr = '';
+      render();
+      if (state.chatShowConnectForm) {
+        setTimeout(() => { const inp = g('ssac-key-input'); if (inp) inp.focus(); }, 120);
+      }
+    };
+    if (g('btn-ssac-buy')) g('btn-ssac-buy').onclick = () => {
+      const url = 'https://ss.shopsomoy.com/ss-ai-chat/';
+      if (window.SSBPNative && window.SSBPNative.openExternal) window.SSBPNative.openExternal(url);
+      else window.open(url, '_blank');
+    };
+    if (g('btn-ssac-verify')) g('btn-ssac-verify').onclick = () => {
+      ssacConnect(g('ssac-key-input')?.value || '', g('ssac-site-input')?.value || '');
+    };
+    if (g('btn-ssac-refresh')) g('btn-ssac-refresh').onclick = () => ssacLoadSessions(false);
+    if (g('btn-ssac-disconnect')) g('btn-ssac-disconnect').onclick = () => ssacDisconnect();
+
+    if (g('ssac-search-input')) g('ssac-search-input').oninput = (e) => {
+      state.chatSearch = e.target.value;
+      clearTimeout(chatSearchDebounce);
+      chatSearchDebounce = setTimeout(() => ssacLoadSessions(true), 320);
+    };
+    ROOT.querySelectorAll('[data-ssac-filter]').forEach(b => {
+      b.onclick = () => {
+        state.chatFilter = b.dataset.ssacFilter;
+        render();
+        ssacLoadSessions(false);
+      };
+    });
+
+    bindChatSessionItemEvents();
+    bindChatProductCardEvents();
+
+    if (g('btn-ssac-back')) g('btn-ssac-back').onclick = () => ssacCloseThread();
+    if (g('ssac-ai-toggle')) g('ssac-ai-toggle').onchange = (e) => ssacToggleMode(e.target.checked ? 'ai' : 'human');
+    if (g('btn-ssac-del-sess')) g('btn-ssac-del-sess').onclick = () => {
+      if (state.chatActiveSession) ssacDeleteSession(state.chatActiveSession.id);
+    };
+    if (g('ssac-reply-form')) g('ssac-reply-form').onsubmit = (e) => {
+      e.preventDefault();
+      ssacSendReply(g('ssac-reply-input')?.value || '');
+    };
+  }
+
   function renderBottomNav() {
-    if (state.detailOrder || state.nav === 'notifs' || (state.nav === 'tools' && state.toolSub === 'ai')) return '';
+    if (state.detailOrder || state.nav === 'notifs' || (state.nav === 'tools' && state.toolSub === 'ai') || (state.nav === 'chat' && state.chatActiveSession)) return '';
     const canProfit = state.boot && state.boot.user && state.boot.user.can_profit;
+    const chatUnread = state.chatKey ? Number((state.chatStats && state.chatStats.unread) || 0) : 0;
     return `<nav class="bottom-nav">
       <button class="nav-item ${state.nav === 'home' ? 'active' : ''}" data-nav="home"><span class="nav-ico">🏠</span><span>হোম</span></button>
+      <button class="nav-item ${state.nav === 'chat' ? 'active' : ''}" data-nav="chat"><span class="nav-ico">💬</span><span>চ্যাট</span><span class="nav-badge" id="ssac-nav-badge" style="display:${chatUnread > 0 ? 'inline-flex' : 'none'};">${chatUnread > 99 ? '99+' : chatUnread}</span></button>
       <button class="nav-item ${state.nav === 'products' ? 'active' : ''}" data-nav="products"><span class="nav-ico">📦</span><span>পণ্য</span></button>
       ${canProfit ? `<button class="nav-item ${state.nav === 'profit' ? 'active' : ''}" data-nav="profit"><span class="nav-ico">📊</span><span>হিসাব</span></button>` : ''}
       <button class="nav-item ${state.nav === 'tools' ? 'active' : ''}" data-nav="tools"><span class="nav-ico">⚡</span><span>টুলস</span></button>
@@ -1832,8 +2547,9 @@
     let html = state.detailOrder ? renderOrderDetailView()
       : (state.nav === 'notifs' ? renderNotifsPage()
       : (state.nav === 'home' ? renderHomeView()
+      : (state.nav === 'chat' ? renderChatView()
       : (state.nav === 'products' ? renderProductsTab()
-      : (state.nav === 'profit' ? renderProfitView() : renderToolsView()))));
+      : (state.nav === 'profit' ? renderProfitView() : renderToolsView())))));
     ROOT.innerHTML = html + renderBottomNav() + renderModal();
     bindEvents();
   }
@@ -2012,11 +2728,14 @@
     // Bottom Nav
     ROOT.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
       state.nav = b.dataset.nav; state.detailOrder = null; state.toolSub = 'grid'; state.productSub = 'list';
+      if (state.nav !== 'chat') state.chatActiveSession = null;
       render();
       if (state.nav === 'home') refreshOrdersBackground(true);
+      else if (state.nav === 'chat' && state.chatKey) ssacLoadSessions(false);
       else if (state.nav === 'products') refreshProductsBackground(true);
       else if (state.nav === 'profit') refreshProfitBackground(true);
     });
+    if (state.nav === 'chat') bindChatEvents();
 
     // Status Filter Bar (Instant Fresh Load — no stale flash!)
     ROOT.querySelectorAll('[data-stfilter]').forEach(b => b.onclick = () => {

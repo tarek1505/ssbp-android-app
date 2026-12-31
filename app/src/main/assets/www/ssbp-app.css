@@ -951,3 +951,246 @@ body[data-theme="dark"] .oc-pixel-badge { color: #34d399; background: rgba(16, 1
 .detail-pack-pill.packed { background: #10b981; border-color: #34d399; color: #fff; }
 .rel-order-row { cursor: pointer; padding: 7px 6px; border-radius: 8px; }
 .rel-order-row:active { background: var(--card-soft); }
+
+/* ===== v8.3 SS AI Chat Cross-Sell Tab & Live Inbox ===== */
+.nav-item { position: relative; }
+.nav-badge {
+  position: absolute; top: 1px; right: calc(50% - 20px);
+  min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px;
+  background: #ef4444; color: #fff; font-size: 10px; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1.5px solid #0c1838; box-shadow: 0 2px 6px rgba(239, 68, 68, 0.55);
+}
+
+/* Locked Cross-Sell Promo Screen */
+.ssac-promo-hero {
+  background: linear-gradient(135deg, #064e3b 0%, #0e7c66 55%, #0284c7 100%);
+  color: #fff; padding: 22px 16px 26px; border-bottom-left-radius: 26px; border-bottom-right-radius: 26px;
+  box-shadow: 0 10px 28px rgba(14, 124, 102, 0.28); text-align: center;
+}
+.ssac-promo-orb {
+  width: 60px; height: 60px; border-radius: 20px; margin: 0 auto 10px;
+  background: rgba(255, 255, 255, 0.18); border: 1.5px solid rgba(255, 255, 255, 0.35);
+  display: flex; align-items: center; justify-content: center; font-size: 30px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+}
+.ssac-promo-badge {
+  display: inline-block; background: rgba(250, 204, 21, 0.22); color: #fef08a;
+  border: 1px solid rgba(250, 204, 21, 0.48); font-size: 11px; font-weight: 800;
+  padding: 3px 11px; border-radius: 999px; margin-bottom: 8px;
+}
+.ssac-promo-title { font-size: 20px; font-weight: 800; margin: 0 0 6px; line-height: 1.25; }
+.ssac-promo-sub { font-size: 12.5px; opacity: 0.92; margin: 0; line-height: 1.55; }
+
+.ssac-benefit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 14px 0 14px; }
+.ssac-benefit-item {
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px 11px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+}
+.ssac-benefit-ico { font-size: 22px; margin-bottom: 5px; display: block; }
+.ssac-benefit-ttl { font-size: 12.5px; font-weight: 800; color: var(--text); margin-bottom: 2px; line-height: 1.3; }
+.ssac-benefit-desc { font-size: 11px; color: var(--muted); line-height: 1.4; }
+
+.ssac-btn-connect {
+  width: 100%; height: 46px; border: none; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(135deg, #0e7c66, #059669); color: #fff;
+  font-family: inherit; font-size: 14.5px; font-weight: 800;
+  box-shadow: 0 6px 18px rgba(5, 150, 105, 0.32); display: flex; align-items: center; justify-content: center; gap: 7px;
+}
+.ssac-btn-buy {
+  width: 100%; height: 44px; border-radius: 14px; cursor: pointer; margin-top: 9px;
+  background: var(--card); color: var(--accent); border: 1.5px solid rgba(37, 99, 235, 0.38);
+  font-family: inherit; font-size: 13.5px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.ssac-connect-box {
+  background: var(--card); border: 1.5px solid rgba(14, 124, 102, 0.4); border-radius: 16px;
+  padding: 14px; margin-top: 12px; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+}
+.ssac-hint-box {
+  font-size: 11.5px; color: var(--muted); background: var(--card-soft); border-radius: 10px;
+  padding: 9px 11px; margin-bottom: 11px; line-height: 1.5; border: 1px dashed var(--border);
+}
+.ssac-err-box {
+  background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #dc2626; font-size: 12px; font-weight: 700; padding: 9px 11px; border-radius: 10px; margin-bottom: 10px;
+}
+body[data-theme="dark"] .ssac-err-box { color: #fca5a5; }
+
+/* Unlocked Live Chat Inbox */
+.ssac-inbox-header {
+  background: linear-gradient(135deg, #064e3b 0%, #0e7c66 65%, #0f766e 100%);
+  color: #fff; padding: 14px 14px 16px; border-bottom-left-radius: 22px; border-bottom-right-radius: 22px;
+  box-shadow: 0 6px 20px rgba(6, 78, 59, 0.24);
+}
+.ssac-inbox-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ssac-inbox-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ssac-inbox-orb {
+  width: 38px; height: 38px; border-radius: 12px; background: rgba(255,255,255,0.18);
+  display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;
+}
+.ssac-stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
+.ssac-stat-pill {
+  background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px; padding: 7px 6px; text-align: center;
+}
+.ssac-stat-num { font-size: 16px; font-weight: 800; line-height: 1.1; }
+.ssac-stat-lbl { font-size: 10px; opacity: 0.88; margin-top: 2px; }
+
+.ssac-inbox-controls { padding: 11px 13px 6px; }
+.ssac-search-inp {
+  width: 100%; height: 40px; border-radius: 999px; border: 1.5px solid var(--border);
+  background: var(--card); color: var(--text); padding: 0 15px; font-family: inherit;
+  font-size: 13.5px; outline: none; box-sizing: border-box;
+}
+.ssac-search-inp:focus { border-color: #0e7c66; }
+.ssac-filter-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 9px; }
+.ssac-fbtn {
+  border: 1.5px solid var(--border); background: var(--card); color: var(--muted);
+  border-radius: 999px; padding: 7px 6px; font-family: inherit; font-size: 12px; font-weight: 800; cursor: pointer;
+}
+.ssac-fbtn.active { background: #0e7c66; border-color: #0e7c66; color: #fff; box-shadow: 0 3px 10px rgba(14, 124, 102, 0.28); }
+
+.ssac-session-list { padding: 6px 13px 96px; display: flex; flex-direction: column; gap: 8px; }
+.ssac-session-card {
+  display: flex; align-items: center; gap: 11px; padding: 11px 12px; border-radius: 16px;
+  background: var(--card); border: 1.5px solid var(--border); cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); transition: transform .1s ease;
+}
+.ssac-session-card.has-unread { border-color: rgba(14, 124, 102, 0.55); background: rgba(14, 124, 102, 0.05); }
+.ssac-session-card:active { transform: scale(0.985); }
+.ssac-av {
+  position: relative; width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+  background: linear-gradient(135deg, rgba(14,124,102,0.16), rgba(37,99,235,0.14));
+  color: #0e7c66; font-size: 17px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+}
+body[data-theme="dark"] .ssac-av { color: #34d399; }
+.ssac-online-dot {
+  position: absolute; bottom: 1px; right: 1px; width: 11px; height: 11px;
+  border-radius: 50%; background: #22c55e; border: 2px solid var(--card);
+}
+.ssac-sbody { flex: 1; min-width: 0; }
+.ssac-srow1 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ssac-sname { font-size: 14px; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ssac-stime { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ssac-sprev { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 3px 0 6px; }
+.ssac-stags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ssac-tag { font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 3px; }
+.ssac-tag.ai { background: rgba(2, 132, 199, 0.14); color: #0369a1; }
+.ssac-tag.human { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+.ssac-tag.help { background: rgba(239, 68, 68, 0.16); color: #dc2626; }
+.ssac-tag.order { background: rgba(16, 185, 129, 0.16); color: #047857; cursor: pointer; border: 1px solid rgba(16, 185, 129, 0.35); }
+.ssac-tag.unread { background: #0e7c66; color: #fff; margin-left: auto; }
+body[data-theme="dark"] .ssac-tag.ai { color: #7dd3fc; }
+body[data-theme="dark"] .ssac-tag.human { color: #fcd34d; }
+body[data-theme="dark"] .ssac-tag.help { color: #fca5a5; }
+body[data-theme="dark"] .ssac-tag.order { color: #6ee7b7; }
+
+/* Full-Screen Live Chat Conversation Detail */
+.ssac-chat-screen {
+  position: fixed; inset: 0; width: 100%; height: 100vh; height: 100dvh;
+  display: flex; flex-direction: column; overflow: hidden; z-index: 45; background: var(--bg);
+}
+.ssac-chat-top {
+  flex-shrink: 0; background: var(--card); border-bottom: 1.5px solid var(--border);
+  padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+.ssac-chat-top-l { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.ssac-back-btn {
+  width: 35px; height: 35px; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--card-soft); color: var(--text); font-size: 18px; font-weight: 800;
+  cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+}
+.ssac-chat-user { font-size: 14px; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ssac-chat-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.ssac-chat-meta a { color: #0e7c66; font-weight: 700; text-decoration: none; }
+body[data-theme="dark"] .ssac-chat-meta a { color: #34d399; }
+
+/* Clear Visual AI ON/OFF Toggle Switch */
+.ssac-ai-sw {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 7px 4px 10px;
+  border-radius: 999px; border: 1.5px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.10); cursor: pointer; flex-shrink: 0; user-select: none;
+}
+.ssac-ai-sw.off { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.12); }
+.ssac-ai-sw input { display: none; }
+.ssac-ai-sw-txt { font-size: 11px; font-weight: 800; color: #047857; white-space: nowrap; }
+.ssac-ai-sw.off .ssac-ai-sw-txt { color: #b45309; }
+body[data-theme="dark"] .ssac-ai-sw-txt { color: #6ee7b7; }
+body[data-theme="dark"] .ssac-ai-sw.off .ssac-ai-sw-txt { color: #fcd34d; }
+.ssac-ai-sw-tr {
+  position: relative; width: 34px; height: 19px; border-radius: 999px;
+  background: #f59e0b; transition: background .2s ease;
+}
+.ssac-ai-sw-tr::after {
+  content: ""; position: absolute; top: 2px; left: 2.5px; width: 15px; height: 15px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.28); transition: transform .2s ease;
+}
+.ssac-ai-sw input:checked + .ssac-ai-sw-tr { background: #10b981; }
+.ssac-ai-sw input:checked + .ssac-ai-sw-tr::after { transform: translateX(14px); }
+
+.ssac-chat-subbar {
+  flex-shrink: 0; background: var(--card-soft); border-bottom: 1px solid var(--border);
+  padding: 6px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px;
+}
+
+/* Message Thread */
+.ssac-thread {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 13px 12px 16px;
+  display: flex; flex-direction: column; gap: 11px; -webkit-overflow-scrolling: touch;
+}
+.ssac-mrow { display: flex; flex-direction: column; max-width: 86%; }
+.ssac-mrow.customer { align-self: flex-start; align-items: flex-start; }
+.ssac-mrow.ai, .ssac-mrow.admin { align-self: flex-end; align-items: flex-end; }
+.ssac-mwho { font-size: 10.5px; font-weight: 700; color: var(--muted); margin: 0 4px 3px; }
+.ssac-mbub {
+  padding: 10px 13px; border-radius: 16px; font-size: 13.8px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 5px rgba(15, 23, 42, 0.06);
+  font-family: 'Noto Sans Bengali', 'Hind Siliguri', sans-serif;
+}
+.ssac-mrow.customer .ssac-mbub { background: var(--card); color: var(--text); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.ssac-mrow.ai .ssac-mbub { background: #e0f2fe; color: #0c4a6e; border-bottom-right-radius: 4px; }
+body[data-theme="dark"] .ssac-mrow.ai .ssac-mbub { background: rgba(14, 165, 233, 0.22); color: #e0f2fe; border: 1px solid rgba(56, 189, 248, 0.3); }
+.ssac-mrow.admin .ssac-mbub { background: linear-gradient(135deg, #0e7c66, #065f46); color: #fff; border-bottom-right-radius: 4px; }
+
+.ssac-divider-pill {
+  align-self: center; font-size: 11px; font-weight: 700; color: var(--muted);
+  background: var(--card-soft); border: 1px solid var(--border);
+  padding: 4px 12px; border-radius: 999px; margin: 4px 0;
+}
+
+/* Rich Product Cards inside Chat */
+.ssac-prod-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; width: 100%; max-width: 270px; }
+.ssac-prod-card {
+  display: flex; align-items: center; gap: 9px; background: var(--card);
+  border: 1.5px solid var(--border); border-radius: 13px; padding: 7px 9px;
+  text-decoration: none; color: var(--text); box-shadow: 0 2px 7px rgba(15, 23, 42, 0.06);
+}
+.ssac-prod-img {
+  width: 46px; height: 46px; border-radius: 9px; object-fit: cover;
+  background: var(--card-soft); flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 20px;
+}
+.ssac-prod-info { flex: 1; min-width: 0; }
+.ssac-prod-name { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ssac-prod-price { font-size: 12.5px; font-weight: 800; color: #0e7c66; margin-top: 2px; }
+body[data-theme="dark"] .ssac-prod-price { color: #34d399; }
+
+/* Reply Composer */
+.ssac-composer {
+  flex-shrink: 0; display: flex; gap: 8px; align-items: center;
+  padding: 9px 11px calc(9px + env(safe-area-inset-bottom, 0px));
+  background: var(--card); border-top: 1.5px solid var(--border);
+}
+.ssac-composer input {
+  flex: 1; height: 42px; border-radius: 999px; border: 1.5px solid var(--border);
+  background: var(--card-soft); color: var(--text); padding: 0 15px;
+  font-family: 'Noto Sans Bengali', 'Hind Siliguri', sans-serif; font-size: 14px; outline: none;
+}
+.ssac-composer input:focus { border-color: #0e7c66; background: var(--card); }
+.ssac-send-btn {
+  height: 42px; padding: 0 18px; border-radius: 999px; border: none; cursor: pointer;
+  background: linear-gradient(135deg, #0e7c66, #059669); color: #fff;
+  font-family: inherit; font-size: 13.5px; font-weight: 800; flex-shrink: 0;
+}
+.ssac-send-btn:disabled { opacity: 0.6; }
