@@ -28,6 +28,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
     companion object {
         const val PREFS_NAME = "ssbp_app_prefs_v3"
         const val CHANNEL_ID = "ssbp_alerts_v6_realtime"
+        const val CHAT_CHANNEL_ID = "ssbp_chat_alerts_v1_loud"
 
         @Volatile
         private var activePlayer: MediaPlayer? = null
@@ -152,16 +153,21 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
 
         fun selectedSoundUri(ctx: Context, eventType: String = "order"): Uri {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val defMode = if (eventType == "courier") "chime_3" else "chime_2"
+            val defMode = when (eventType) {
+                "courier" -> "chime_3"
+                "chat"    -> "chat_loud"
+                else      -> "chime_2"
+            }
             val mode = prefs.getString("sound_mode_$eventType", prefs.getString("sound_mode", defMode)) ?: defMode
             if (mode == "custom") {
                 val uriStr = prefs.getString("custom_sound_uri_$eventType", prefs.getString("custom_sound_uri", "")) ?: ""
                 if (uriStr.isNotEmpty()) return Uri.parse(uriStr)
             }
             val resId = when (mode) {
-                "chime_1" -> R.raw.chime_cash_1
-                "chime_3" -> R.raw.chime_cash_3
-                else      -> R.raw.chime_cash_2
+                "chime_1"   -> R.raw.chime_cash_1
+                "chime_3"   -> R.raw.chime_cash_3
+                "chat_loud" -> R.raw.chime_chat_alert
+                else        -> R.raw.chime_cash_2
             }
             return Uri.parse("android.resource://${ctx.packageName}/$resId")
         }
@@ -183,17 +189,37 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                     }
                     nm.createNotificationChannel(ch)
                 }
+                if (nm.getNotificationChannel(CHAT_CHANNEL_ID) == null) {
+                    val chatAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val chatUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.chime_chat_alert}")
+                    val chChat = NotificationChannel(CHAT_CHANNEL_ID, "SS AI Chat মেসেজ ও লাইভ সাপোর্ট অ্যালার্ট", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "কাস্টমারের নতুন মেসেজ ও লাইভ সাপোর্ট রিকোয়েস্টের লাউড অ্যালার্ম"
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 320, 120, 320, 120, 360)
+                        setSound(chatUri, chatAttrs)
+                    }
+                    nm.createNotificationChannel(chChat)
+                }
             }
         }
 
         /**
          * 100% Reliable Synchronous Audio Playback:
          * Keeps strong reference in activePlayer so GC can NEVER kill playback mid-chime.
+         * Supports loud alarm mode (plays twice for urgent "needs human" live chat requests).
          */
-        fun playChimeDirect(ctx: Context, eventType: String = "order") {
+        fun playChimeDirect(ctx: Context, eventType: String = "order", repeatCount: Int = 1) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val defMode = if (eventType == "courier") "chime_3" else "chime_2"
+            val defMode = when (eventType) {
+                "courier" -> "chime_3"
+                "chat"    -> "chat_loud"
+                else      -> "chime_2"
+            }
             val mode = prefs.getString("sound_mode_$eventType", prefs.getString("sound_mode", defMode)) ?: defMode
+            if (mode == "silent") return
 
             try {
                 activePlayer?.let {
@@ -208,67 +234,82 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                         val rt = RingtoneManager.getRingtone(ctx.applicationContext, Uri.parse(uriStr))
                         if (rt != null) {
                             rt.play()
-                            vibratePhone(ctx)
+                            vibratePhone(ctx, repeatCount > 1)
                             return
                         }
                     }
                 }
 
                 val resId = when (mode) {
-                    "chime_1" -> R.raw.chime_cash_1
-                    "chime_3" -> R.raw.chime_cash_3
-                    else      -> R.raw.chime_cash_2
+                    "chime_1"   -> R.raw.chime_cash_1
+                    "chime_3"   -> R.raw.chime_cash_3
+                    "chat_loud" -> R.raw.chime_chat_alert
+                    else        -> R.raw.chime_cash_2
                 }
                 val mp = MediaPlayer.create(ctx.applicationContext, resId)
                 if (mp != null) {
                     activePlayer = mp
+                    var played = 1
                     mp.setVolume(1.0f, 1.0f)
                     mp.setOnCompletionListener {
-                        try { it.release() } catch (_: Exception) {}
-                        if (activePlayer === it) activePlayer = null
+                        if (played < repeatCount) {
+                            played++
+                            try { it.seekTo(0); it.start() } catch (_: Exception) {
+                                try { it.release() } catch (_: Exception) {}
+                                if (activePlayer === it) activePlayer = null
+                            }
+                        } else {
+                            try { it.release() } catch (_: Exception) {}
+                            if (activePlayer === it) activePlayer = null
+                        }
                     }
                     mp.start()
                 }
             } catch (_: Exception) {}
 
-            vibratePhone(ctx)
+            vibratePhone(ctx, repeatCount > 1)
         }
 
-        private fun vibratePhone(ctx: Context) {
+        private fun vibratePhone(ctx: Context, urgent: Boolean = false) {
             try {
                 @Suppress("DEPRECATION")
                 val vib = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                val pattern = if (urgent) longArrayOf(0, 340, 120, 340, 120, 380) else longArrayOf(0, 220, 90, 220)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 220, 90, 220), -1))
+                    vib?.vibrate(VibrationEffect.createWaveform(pattern, -1))
                 } else {
                     @Suppress("DEPRECATION")
-                    vib?.vibrate(280)
+                    vib?.vibrate(if (urgent) 450 else 280)
                 }
             } catch (_: Exception) {}
         }
 
-        fun showOrderNotification(ctx: Context, title: String, body: String, eventType: String = "order") {
+        fun showOrderNotification(ctx: Context, title: String, body: String, eventType: String = "order", urgentRepeat: Boolean = false) {
             ensureChannel(ctx)
-            playChimeDirect(ctx, eventType)
+            val isChat = eventType == "chat"
+            val chId = if (isChat) CHAT_CHANNEL_ID else CHANNEL_ID
+            playChimeDirect(ctx, eventType, if (urgentRepeat) 2 else 1)
 
             val intent = Intent(ctx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (isChat) putExtra("open_tab", "chat")
             }
             val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             } else {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
-            val pi = PendingIntent.getActivity(ctx, 1001, intent, piFlags)
+            val reqCode = if (isChat) 1002 else 1001
+            val pi = PendingIntent.getActivity(ctx, reqCode, intent, piFlags)
 
-            val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            val notif = NotificationCompat.Builder(ctx, chId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setCategory(if (urgentRepeat) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_MESSAGE)
                 .setSound(selectedSoundUri(ctx, eventType))
-                .setVibrate(longArrayOf(0, 260, 110, 260))
+                .setVibrate(if (urgentRepeat) longArrayOf(0, 340, 120, 340, 120, 380) else longArrayOf(0, 260, 110, 260))
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build()

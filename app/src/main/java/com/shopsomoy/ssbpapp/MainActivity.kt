@@ -193,6 +193,22 @@ class MainActivity : AppCompatActivity() {
         })
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        handleOpenTabIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenTabIntent(intent)
+    }
+
+    private fun handleOpenTabIntent(intent: Intent?) {
+        val tab = intent?.getStringExtra("open_tab") ?: return
+        if (tab == "chat" && ::webView.isInitialized) {
+            webView.postDelayed({
+                webView.evaluateJavascript("window.onNativeOpenTab && window.onNativeOpenTab('chat');", null)
+            }, 600)
+        }
     }
 
     override fun onResume() {
@@ -250,7 +266,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun pickCustomSoundFor(eventType: String) {
-            pendingSoundEvent = if (eventType == "courier") "courier" else "order"
+            pendingSoundEvent = when (eventType) {
+                "courier" -> "courier"
+                "chat"    -> "chat"
+                else      -> "order"
+            }
             runOnUiThread {
                 val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
                 val existing = prefs.getString("custom_sound_uri_$pendingSoundEvent", "") ?: ""
@@ -267,10 +287,16 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setEventSound(eventType: String, mode: String) {
-            val ev = if (eventType == "courier") "courier" else "order"
+            val ev = when (eventType) {
+                "courier" -> "courier"
+                "chat"    -> "chat"
+                else      -> "order"
+            }
             val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().putString("sound_mode_$ev", mode).apply()
-            runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity, ev) }
+            if (mode != "silent") {
+                runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity, ev, 1) }
+            }
         }
 
         @JavascriptInterface
@@ -281,7 +307,22 @@ class MainActivity : AppCompatActivity() {
             obj.put("orderTitle", prefs.getString("custom_sound_title_order", "") ?: "")
             obj.put("courierMode", prefs.getString("sound_mode_courier", "chime_3") ?: "chime_3")
             obj.put("courierTitle", prefs.getString("custom_sound_title_courier", "") ?: "")
+            obj.put("chatMode", prefs.getString("sound_mode_chat", "chat_loud") ?: "chat_loud")
+            obj.put("chatTitle", prefs.getString("custom_sound_title_chat", "") ?: "")
             return obj.toString()
+        }
+
+        @JavascriptInterface
+        fun triggerChatAlert(title: String, body: String, urgentRepeat: Boolean) {
+            runOnUiThread {
+                OrderPollWorker.showOrderNotification(this@MainActivity, title, body, "chat", urgentRepeat)
+            }
+        }
+
+        @JavascriptInterface
+        fun playChatChime(repeatCount: Int) {
+            val cnt = if (repeatCount > 1) 2 else 1
+            runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity, "chat", cnt) }
         }
 
         @JavascriptInterface
