@@ -721,5 +721,145 @@ class MainActivity : AppCompatActivity() {
         fun getDeviceName(): String {
             return "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         }
+
+        // ==================== HARDWARE-BACKED SECURE STORAGE (SS AI CHAT KEY) ====================
+
+        @JavascriptInterface
+        fun saveSecureKey(key: String, value: String): Boolean {
+            if (key.isEmpty()) return false
+            return try {
+                val enc = encryptSecret(value)
+                getSharedPreferences("ssbp_secure_store", Context.MODE_PRIVATE)
+                    .edit().putString("sec_$key", enc).apply()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun getSecureKey(key: String): String {
+            if (key.isEmpty()) return ""
+            return try {
+                val raw = getSharedPreferences("ssbp_secure_store", Context.MODE_PRIVATE)
+                    .getString("sec_$key", "") ?: ""
+                if (raw.isEmpty()) "" else decryptSecret(raw)
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun deleteSecureKey(key: String) {
+            if (key.isEmpty()) return
+            getSharedPreferences("ssbp_secure_store", Context.MODE_PRIVATE)
+                .edit().remove("sec_$key").apply()
+        }
+
+        // ==================== CORS-FREE NATIVE HTTP BRIDGE (SS AI CHAT API) ====================
+
+        @JavascriptInterface
+        fun nativeHttp(reqId: String, method: String, url: String, headersJson: String, body: String) {
+            Thread {
+                val resObj = JSONObject()
+                try {
+                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    val m = method.uppercase().ifEmpty { "GET" }
+                    conn.requestMethod = m
+                    conn.connectTimeout = 12000
+                    conn.readTimeout = 20000
+                    conn.useCaches = false
+                    conn.setRequestProperty("Cache-Control", "no-store, no-cache, must-revalidate")
+                    conn.setRequestProperty("Pragma", "no-cache")
+                    conn.setRequestProperty("Accept", "application/json")
+                    if (headersJson.isNotEmpty()) {
+                        try {
+                            val hObj = JSONObject(headersJson)
+                            val keys = hObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                conn.setRequestProperty(k, hObj.optString(k, ""))
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    if ((m == "POST" || m == "PUT" || m == "PATCH") && body.isNotEmpty()) {
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        conn.outputStream.use { os -> os.write(body.toByteArray(Charsets.UTF_8)) }
+                    }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                    val respText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    conn.disconnect()
+                    resObj.put("ok", code in 200..299)
+                    resObj.put("status", code)
+                    resObj.put("body", respText)
+                } catch (e: Exception) {
+                    resObj.put("ok", false)
+                    resObj.put("status", 0)
+                    resObj.put("error", e.message ?: "নেটওয়ার্ক সংযোগ ব্যর্থ")
+                    resObj.put("body", "")
+                }
+                val safeId = JSONObject.quote(reqId)
+                val safeRes = JSONObject.quote(resObj.toString())
+                webView.post {
+                    webView.evaluateJavascript("window.__ssbpNativeHttpDone && window.__ssbpNativeHttpDone($safeId, $safeRes);", null)
+                }
+            }.start()
+        }
+    }
+
+    private fun getOrCreateAesKey(): javax.crypto.SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore")
+        ks.load(null)
+        val alias = "ssbp_secure_aes_v1"
+        val existing = ks.getKey(alias, null) as? javax.crypto.SecretKey
+        if (existing != null) return existing
+        val kg = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+            alias,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        kg.init(spec)
+        return kg.generateKey()
+    }
+
+    private fun encryptSecret(plain: String): String {
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateAesKey())
+            val iv = cipher.iv
+            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            "gcm:" + android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP) + ":" +
+                android.util.Base64.encodeToString(ct, android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            "b64:" + android.util.Base64.encodeToString(plain.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+        }
+    }
+
+    private fun decryptSecret(stored: String): String {
+        return try {
+            if (stored.startsWith("gcm:")) {
+                val parts = stored.split(":")
+                val iv = android.util.Base64.decode(parts[1], android.util.Base64.NO_WRAP)
+                val ct = android.util.Base64.decode(parts[2], android.util.Base64.NO_WRAP)
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, getOrCreateAesKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+                String(cipher.doFinal(ct), Charsets.UTF_8)
+            } else if (stored.startsWith("b64:")) {
+                String(android.util.Base64.decode(stored.substring(4), android.util.Base64.NO_WRAP), Charsets.UTF_8)
+            } else {
+                stored
+            }
+        } catch (_: Exception) {
+            ""
+        }
     }
 }
