@@ -128,6 +128,20 @@
     chatLastMsgId: 0,
     chatSeenIds: {},
     chatSending: false,
+    // v8.4: Zero-flicker diffing, loud unique message/live-support alarm & dedicated chat settings
+    chatShowSettings: false,
+    chatSessionsSig: '',
+    chatKnownUnreadMap: {},     // sessionId -> last known unread_admin
+    chatKnownHelpMap: {},       // sessionId -> last known needs_human
+    chatBaselineReady: false,   // prevents firing alarm storm on very first connect
+    chatSoundMode: 'chat_loud',
+    chatSoundTitle: '',
+    chatPrefs: readJson('ssac_alert_prefs_v1', {
+      newMsgAlert: true,
+      liveHelpAlarm: true,
+      urgentRepeat: true,
+      soundInActiveChat: true,
+    }),
   };
 
   let pollTimer = null;
@@ -187,6 +201,8 @@
       state.orderSoundTitle = si.orderTitle || '';
       state.courierSoundMode = si.courierMode || 'chime_3';
       state.courierSoundTitle = si.courierTitle || '';
+      state.chatSoundMode = si.chatMode || 'chat_loud';
+      state.chatSoundTitle = si.chatTitle || '';
     }
   } catch (_) {}
 
@@ -394,11 +410,24 @@
   window.onNativeBack = function () {
     if (state.modal) { state.modal = null; render(); return true; }
     if (state.detailOrder) { state.detailOrder = null; render(); if (state.nav === 'home') refreshOrdersBackground(); return true; }
+    if (state.nav === 'chat' && state.chatShowSettings) { state.chatShowSettings = false; render(); return true; }
     if (state.nav === 'chat' && state.chatActiveSession) { ssacCloseThread(); return true; }
     if (state.nav === 'products' && state.productSub !== 'list') { state.productSub = 'list'; render(); return true; }
     if (state.nav === 'tools' && state.toolSub !== 'grid') { state.toolSub = 'grid'; render(); return true; }
     if (state.nav !== 'home' && state.session) { state.nav = 'home'; render(); refreshOrdersBackground(); return true; }
     return false;
+  };
+
+  window.onNativeOpenTab = function (tab) {
+    if (!state.session || state.licenseLocked) return;
+    if (tab === 'chat') {
+      state.nav = 'chat';
+      state.detailOrder = null;
+      state.chatShowSettings = false;
+      state.chatActiveSession = null;
+      render();
+      if (state.chatKey) ssacLoadSessions(true);
+    }
   };
 
   window.onNativeQrCancelled = function () { toast('QR স্ক্যান বাতিল হয়েছে'); };
@@ -424,9 +453,10 @@
 
   window.onNativeSoundPicked = function (mode, title, evType) {
     if (evType === 'courier') { state.courierSoundMode = mode; state.courierSoundTitle = title; }
+    else if (evType === 'chat') { state.chatSoundMode = mode; state.chatSoundTitle = title; }
     else { state.orderSoundMode = mode; state.orderSoundTitle = title; }
     toast(`কাস্টম সাউন্ড সেট হয়েছে: ${title} ✓`);
-    if (state.nav === 'notifs') render();
+    if (state.nav === 'notifs' || (state.nav === 'chat' && state.chatShowSettings)) render();
   };
 
   function syncNativeAlertPrefs() {
@@ -2024,6 +2054,11 @@
     state.chatSiteUrl = '';
     state.chatMeta = null;
     state.chatSessions = [];
+    state.chatSessionsSig = '';
+    state.chatKnownUnreadMap = {};
+    state.chatKnownHelpMap = {};
+    state.chatBaselineReady = false;
+    state.chatShowSettings = false;
     state.chatStats = { total_chats: 0, total_orders: 0, needs_human: 0, unread: 0 };
     state.chatActiveSession = null;
     state.chatMessages = [];
@@ -2031,32 +2066,145 @@
     state.chatSeenIds = {};
     state.chatShowConnectForm = false;
     state.chatConnectErr = '';
+    ssacUpdateNavBadge();
     toast('SS AI Chat ডিসকানেক্ট হয়েছে');
     render();
   }
 
+  function ssacFireAlert(title, body, urgent = false) {
+    if (state.chatSoundMode === 'silent') return;
+    if (window.SSBPNative && window.SSBPNative.triggerChatAlert) {
+      window.SSBPNative.triggerChatAlert(title, body, !!urgent);
+    } else {
+      toast(`${title} — ${body}`);
+    }
+  }
+
+  function ssacSafeParseResponse(data) {
+    // Forward-compatible guard: never crashes even if future SS AI Chat plugin updates rename/add fields
+    if (!data || typeof data !== 'object') return { ok: false, sessions: [], messages: [], stats: {} };
+    const st = data.stats && typeof data.stats === 'object' ? data.stats : {};
+    return {
+      ok: !!data.ok,
+      stats: {
+        total_chats: Number(st.total_chats ?? st.total ?? 0),
+        total_orders: Number(st.total_orders ?? st.orders ?? 0),
+        needs_human: Number(st.needs_human ?? st.human ?? 0),
+        unread: Number(st.unread ?? 0),
+      },
+      sessions: Array.isArray(data.sessions) ? data.sessions.map(s => ({
+        id: Number(s && s.id || 0),
+        visitor_name: String((s && (s.visitor_name || s.name)) || `ভিজিটর #${(s && s.id) || ''}`),
+        visitor_phone: String((s && (s.visitor_phone || s.phone)) || ''),
+        mode: (s && s.mode === 'human') ? 'human' : 'ai',
+        needs_human: !!(s && s.needs_human),
+        unread_admin: Number((s && (s.unread_admin ?? s.unread)) || 0),
+        order_id: Number((s && s.order_id) || 0),
+        assigned_admin_name: String((s && s.assigned_admin_name) || ''),
+        preview: String((s && (s.preview || s.last_message_preview)) || ''),
+        online: !!(s && s.online),
+        time_ago: String((s && s.time_ago) || ''),
+      })).filter(s => s.id > 0) : [],
+      messages: Array.isArray(data.messages) ? data.messages : [],
+      session: data.session && typeof data.session === 'object' ? data.session : null,
+      raw: data,
+    };
+  }
+
+  function ssacCheckIncomingAlerts(sessions) {
+    const newUnreadMap = {};
+    const newHelpMap = {};
+    const list = Array.isArray(sessions) ? sessions : [];
+
+    for (const s of list) {
+      const sid = String(s.id || '');
+      if (!sid) continue;
+      const unread = Number(s.unread_admin || 0);
+      const help = !!s.needs_human;
+      newUnreadMap[sid] = unread;
+      newHelpMap[sid] = help;
+
+      if (state.chatBaselineReady) {
+        const prevUnread = Number(state.chatKnownUnreadMap[sid] || 0);
+        const prevHelp = !!state.chatKnownHelpMap[sid];
+        const cname = s.visitor_name || `ভিজিটর #${sid}`;
+        const prevTxt = s.preview || 'নতুন মেসেজ পাঠিয়েছেন';
+        const isViewingSame = state.nav === 'chat' && state.chatActiveSession && String(state.chatActiveSession.id) === sid;
+
+        // 1. Live support / needs_human alarm (loud repeat!)
+        if (help && !prevHelp && state.chatPrefs.liveHelpAlarm) {
+          ssacFireAlert(`🆘 লাইভ সাপোর্ট চান — ${cname}`, prevTxt, !!state.chatPrefs.urgentRepeat);
+        }
+        // 2. New customer message alert (unique loud chime!)
+        else if (unread > prevUnread && state.chatPrefs.newMsgAlert) {
+          if (!isViewingSame || state.chatPrefs.soundInActiveChat) {
+            ssacFireAlert(`💬 নতুন চ্যাট মেসেজ — ${cname}`, prevTxt, false);
+          }
+        }
+      }
+    }
+
+    state.chatKnownUnreadMap = newUnreadMap;
+    state.chatKnownHelpMap = newHelpMap;
+    state.chatBaselineReady = true;
+  }
+
+  function ssacUpdateInboxDomInPlace() {
+    const st = state.chatStats || {};
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
+    setTxt('ssac-stat-total', st.total_chats || 0);
+    setTxt('ssac-stat-unread', st.unread || 0);
+    setTxt('ssac-stat-help', st.needs_human || 0);
+    setTxt('ssac-stat-orders', st.total_orders || 0);
+    setTxt('ssac-fbtn-all', `সব (${st.total_chats || 0})`);
+    setTxt('ssac-fbtn-human', `🆘 সাহায্য (${st.needs_human || 0})`);
+    setTxt('ssac-fbtn-ordered', `🛒 অর্ডার (${st.total_orders || 0})`);
+    const listWrap = document.getElementById('ssac-session-list-wrap');
+    if (listWrap) {
+      listWrap.innerHTML = renderChatSessionItemsHtml();
+      bindChatSessionItemEvents();
+    }
+  }
+
   async function ssacLoadSessions(silent = true) {
     if (!state.chatKey || state.licenseLocked) return;
-    if (!silent) { state.chatLoading = true; if (state.nav === 'chat' && !state.chatActiveSession) render(); }
+    if (!silent) {
+      state.chatLoading = true;
+      if (state.nav === 'chat' && !state.chatActiveSession && !state.chatShowSettings) render();
+    }
     try {
       const q = `?filter=${encodeURIComponent(state.chatFilter)}&s=${encodeURIComponent(state.chatSearch || '')}`;
-      const res = await ssacRequest('GET', `/sessions${q}`, null, { silent });
-      if (res && res.ok) {
-        state.chatStats = res.stats || state.chatStats;
-        state.chatSessions = Array.isArray(res.sessions) ? res.sessions : [];
+      const rawRes = await ssacRequest('GET', `/sessions${q}`, null, { silent });
+      const res = ssacSafeParseResponse(rawRes);
+      if (res.ok) {
+        const nextStats = res.stats;
+        const nextSessions = res.sessions;
+
+        // Trigger loud unique alarm ONLY when new customer message / live-help request arrives!
+        ssacCheckIncomingAlerts(nextSessions);
+
+        // Build compact signature so UI updates ONLY when something actually changed (ZERO flicker/refresh!)
+        const sig = JSON.stringify({
+          f: state.chatFilter,
+          q: state.chatSearch,
+          st: nextStats,
+          rows: nextSessions.map(s => [
+            s.id, s.visitor_name, s.visitor_phone, s.mode, s.needs_human ? 1 : 0,
+            s.unread_admin, s.order_id, s.preview, s.online ? 1 : 0, s.time_ago
+          ]),
+        });
+        const changed = (sig !== state.chatSessionsSig);
+        state.chatStats = nextStats;
+        state.chatSessions = nextSessions;
+        state.chatSessionsSig = sig;
+        state.chatLoading = false;
         ssacUpdateNavBadge();
-        if (state.nav === 'chat' && !state.chatActiveSession) {
-          const inp = document.getElementById('ssac-search-input');
-          const focused = inp && document.activeElement === inp;
-          state.chatLoading = false;
-          if (focused) {
-            const listWrap = document.getElementById('ssac-session-list-wrap');
-            if (listWrap) {
-              listWrap.innerHTML = renderChatSessionItemsHtml();
-              bindChatSessionItemEvents();
-            }
-          } else {
-            render();
+
+        // Update DOM silently in-place ONLY when new activity actually occurred!
+        if (state.nav === 'chat' && !state.chatActiveSession && !state.chatShowSettings) {
+          if (!silent || changed) {
+            if (document.getElementById('ssac-session-list-wrap')) ssacUpdateInboxDomInPlace();
+            else render();
           }
         }
       }
@@ -2154,6 +2302,14 @@
         const th = document.getElementById('ssac-thread');
         if (th) th.scrollTop = th.scrollHeight;
       } else if (added.length > 0) {
+        // Play loud unique alert when customer sends a live message while this chat is open
+        const newCustMsgs = added.filter(m => m.sender === 'customer');
+        if (newCustMsgs.length > 0 && state.chatPrefs.newMsgAlert && state.chatPrefs.soundInActiveChat) {
+          const last = newCustMsgs[newCustMsgs.length - 1];
+          const cname = (state.chatActiveSession && state.chatActiveSession.visitor_name) || 'কাস্টমার';
+          const isUrgent = !!(state.chatActiveSession && state.chatActiveSession.needs_human && state.chatPrefs.liveHelpAlarm && state.chatPrefs.urgentRepeat);
+          ssacFireAlert(`💬 ${cname}`, last.content || 'নতুন মেসেজ', isUrgent);
+        }
         const th = document.getElementById('ssac-thread');
         if (th) {
           const empty = th.querySelector('.ssac-empty-thread');
@@ -2259,18 +2415,19 @@
 
   function startChatPolling() {
     clearInterval(chatPollTimer);
-    let tick = 0;
     chatPollTimer = setInterval(() => {
       if (document.hidden || !state.session || state.licenseLocked || !state.chatKey) return;
-      tick++;
       if (state.nav === 'chat') {
-        if (state.chatActiveSession) ssacPollMessages(true);
-        else ssacLoadSessions(true);
-      } else if (tick % 5 === 0) {
-        // Gentle unread badge sync every ~20s while on other tabs
+        if (state.chatActiveSession) {
+          ssacPollMessages(true);
+        } else if (!state.chatShowSettings) {
+          ssacLoadSessions(true);
+        }
+      } else {
+        // Gentle silent background check on other tabs so loud chat/live-help alarm fires instantly!
         ssacLoadSessions(true);
       }
-    }, 4000);
+    }, 5000);
   }
 
   function renderChatSessionItemsHtml() {
@@ -2370,7 +2527,74 @@
       </div>`;
     }
 
-    // 2. UNLOCKED FULL-SCREEN CONVERSATION THREAD
+    // 2. DEDICATED SS AI CHAT ALERT & SOUND SETTINGS SCREEN
+    if (state.chatShowSettings) {
+      const cp = state.chatPrefs || {};
+      const cm = state.chatSoundMode || 'chat_loud';
+      const meta = state.chatMeta || {};
+      return `<div class="detail-view-anim">
+        <div class="ssac-inbox-header" style="padding-bottom:16px;">
+          <div class="ssac-inbox-top">
+            <div class="ssac-inbox-brand">
+              <button class="icon-circle-btn" id="btn-ssac-set-back">‹</button>
+              <div>
+                <div style="font-size:15.5px;font-weight:800;">🔔 চ্যাট অ্যালার্ট ও সাউন্ড সেটিংস</div>
+                <div style="font-size:11px;opacity:0.88;">SS AI Chat · প্লাগইন-ইন্ডিপেনডেন্ট কন্ট্রোল</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="page-body" style="padding-bottom:96px;">
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title"><span>🚨 অ্যালার্ম ও নোটিফিকেশন কন্ট্রোল</span></div>
+            <div class="line-row">
+              <div><div style="font-weight:700;">নতুন কাস্টমার মেসেজ অ্যালার্ট</div><div style="font-size:11.5px;color:var(--muted);">মেসেজ এলে সাউন্ড ও নোটিফিকেশন বাজবে</div></div>
+              ${swHtml('cp-newmsg', cp.newMsgAlert !== false)}
+            </div>
+            <div class="line-row">
+              <div><div style="font-weight:700;">🆘 লাইভ সাপোর্ট রিকোয়েস্ট অ্যালার্ম</div><div style="font-size:11.5px;color:var(--muted);">কাস্টমার সরাসরি কথা বলতে চাইলে জরুরি অ্যালার্ম</div></div>
+              ${swHtml('cp-help', cp.liveHelpAlarm !== false)}
+            </div>
+            <div class="line-row">
+              <div><div style="font-weight:700;">ডবল রিপিট লাউড অ্যালার্ম</div><div style="font-size:11.5px;color:var(--muted);">লাইভ সাপোর্ট চাইলে সাউন্ড ২ বার বাজবে</div></div>
+              ${swHtml('cp-repeat', cp.urgentRepeat !== false)}
+            </div>
+            <div class="line-row">
+              <div><div style="font-weight:700;">চ্যাট খোলা থাকা অবস্থাতেও সাউন্ড</div><div style="font-size:11.5px;color:var(--muted);">একই চ্যাটে থাকাকালে নতুন মেসেজের শব্দ</div></div>
+              ${swHtml('cp-active', cp.soundInActiveChat !== false)}
+            </div>
+          </div>
+
+          <div class="card" style="margin:0 0 12px;">
+            <div class="card-title"><span>🔊 চ্যাট অ্যালার্ট সাউন্ড (ইউনিক লাউড)</span></div>
+            <div class="ssac-sound-grid">
+              <button class="ssac-sound-pill ${cm === 'chat_loud' ? 'active' : ''}" data-chat-sound="chat_loud">🔔 লাউড চ্যাট বেল (ডিফল্ট)</button>
+              <button class="ssac-sound-pill ${cm === 'chime_2' ? 'active' : ''}" data-chat-sound="chime_2">💵 ক্যাশ সাউন্ড ২</button>
+              <button class="ssac-sound-pill ${cm === 'chime_3' ? 'active' : ''}" data-chat-sound="chime_3">🎵 সফট টোন ৩</button>
+              <button class="ssac-sound-pill ${cm === 'silent' ? 'active' : ''}" data-chat-sound="silent">🔕 সাইলেন্ট</button>
+            </div>
+            <button class="btn-send-sm soft" id="btn-ssac-pick-sound" style="width:100%;height:38px;margin-bottom:8px;">
+              🎵 ফোন থেকে কাস্টম সাউন্ড${cm === 'custom' && state.chatSoundTitle ? ` (${esc(state.chatSoundTitle)})` : ''}
+            </button>
+            <div class="grid-2">
+              <button class="btn-primary-full" id="btn-ssac-test-msg" style="height:40px;font-size:12.5px;">🔔 মেসেজ টেস্ট</button>
+              <button class="btn-send-sm" id="btn-ssac-test-alarm" style="height:40px;background:#dc2626;font-size:12.5px;">🆘 লাইভ অ্যালার্ম টেস্ট</button>
+            </div>
+          </div>
+
+          <div class="card" style="margin:0;">
+            <div class="card-title"><span>🔗 কানেকশন তথ্য</span></div>
+            <div class="line-row"><span>স্টোর</span><strong>${esc(meta.store || '—')}</strong></div>
+            <div class="line-row"><span>AI অ্যাসিস্ট্যান্ট</span><strong>${esc(meta.assistant_name || '—')}</strong></div>
+            <div class="line-row"><span>স্টোর URL</span><strong style="font-size:11.5px;word-break:break-all;">${esc(ssacBaseUrl(''))}</strong></div>
+            <div class="line-row"><span>আপডেট মোড</span><strong style="color:#059669;">ডাইনামিক (নো-রিফ্রেশ)</strong></div>
+            <button class="btn-send-sm" id="btn-ssac-disconnect-2" style="width:100%;height:40px;background:#dc2626;margin-top:10px;">🔌 SS AI Chat ডিসকানেক্ট করুন</button>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    // 3. UNLOCKED FULL-SCREEN CONVERSATION THREAD
     if (state.chatActiveSession) {
       const s = state.chatActiveSession;
       const isAi = s.mode !== 'human';
@@ -2415,7 +2639,7 @@
       </div>`;
     }
 
-    // 3. UNLOCKED LIVE CHAT INBOX
+    // 4. UNLOCKED LIVE CHAT INBOX
     const st = state.chatStats || {};
     const meta = state.chatMeta || {};
     return `<div class="detail-view-anim">
@@ -2425,29 +2649,29 @@
             <div class="ssac-inbox-orb">💬</div>
             <div style="min-width:0;">
               <div style="font-size:15.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(meta.store || (state.boot && state.boot.shop_name) || 'SS AI Chat')}</div>
-              <div style="font-size:11px;opacity:0.88;">🤖 ${esc(meta.assistant_name || 'AI Live Inbox')}</div>
+              <div style="font-size:11px;opacity:0.9;"><span class="ssac-live-dot"></span>${esc(meta.assistant_name || 'AI Live Inbox')} · লাইভ</div>
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="icon-circle-btn" id="btn-ssac-settings" title="চ্যাট সাউন্ড ও অ্যালার্ট সেটিংস">⚙️</button>
             <button class="icon-circle-btn" id="btn-ssac-refresh" title="রিফ্রেশ">↻</button>
-            <button class="icon-circle-btn" id="btn-ssac-disconnect" title="ডিসকানেক্ট" style="font-size:13px;">🔌</button>
           </div>
         </div>
 
         <div class="ssac-stats-grid">
-          <div class="ssac-stat-pill"><div class="ssac-stat-num">${st.total_chats || 0}</div><div class="ssac-stat-lbl">মোট চ্যাট</div></div>
-          <div class="ssac-stat-pill"><div class="ssac-stat-num" style="color:#fef08a;">${st.unread || 0}</div><div class="ssac-stat-lbl">আনরিড</div></div>
-          <div class="ssac-stat-pill"><div class="ssac-stat-num" style="color:#fca5a5;">${st.needs_human || 0}</div><div class="ssac-stat-lbl">সাহায্য</div></div>
-          <div class="ssac-stat-pill"><div class="ssac-stat-num" style="color:#6ee7b7;">${st.total_orders || 0}</div><div class="ssac-stat-lbl">অর্ডার</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" id="ssac-stat-total">${st.total_chats || 0}</div><div class="ssac-stat-lbl">মোট চ্যাট</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" id="ssac-stat-unread" style="color:#fef08a;">${st.unread || 0}</div><div class="ssac-stat-lbl">আনরিড</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" id="ssac-stat-help" style="color:#fca5a5;">${st.needs_human || 0}</div><div class="ssac-stat-lbl">সাহায্য</div></div>
+          <div class="ssac-stat-pill"><div class="ssac-stat-num" id="ssac-stat-orders" style="color:#6ee7b7;">${st.total_orders || 0}</div><div class="ssac-stat-lbl">অর্ডার</div></div>
         </div>
       </div>
 
       <div class="ssac-inbox-controls">
         <input type="search" class="ssac-search-inp" id="ssac-search-input" value="${esc(state.chatSearch)}" placeholder="🔍 নাম, ফোন বা মেসেজ খুঁজুন...">
         <div class="ssac-filter-row">
-          <button class="ssac-fbtn ${state.chatFilter === 'all' ? 'active' : ''}" data-ssac-filter="all">সব (${st.total_chats || 0})</button>
-          <button class="ssac-fbtn ${state.chatFilter === 'human' ? 'active' : ''}" data-ssac-filter="human">🆘 সাহায্য (${st.needs_human || 0})</button>
-          <button class="ssac-fbtn ${state.chatFilter === 'ordered' ? 'active' : ''}" data-ssac-filter="ordered">🛒 অর্ডার (${st.total_orders || 0})</button>
+          <button class="ssac-fbtn ${state.chatFilter === 'all' ? 'active' : ''}" id="ssac-fbtn-all" data-ssac-filter="all">সব (${st.total_chats || 0})</button>
+          <button class="ssac-fbtn ${state.chatFilter === 'human' ? 'active' : ''}" id="ssac-fbtn-human" data-ssac-filter="human">🆘 সাহায্য (${st.needs_human || 0})</button>
+          <button class="ssac-fbtn ${state.chatFilter === 'ordered' ? 'active' : ''}" id="ssac-fbtn-ordered" data-ssac-filter="ordered">🛒 অর্ডার (${st.total_orders || 0})</button>
         </div>
       </div>
 
@@ -2499,8 +2723,34 @@
     if (g('btn-ssac-verify')) g('btn-ssac-verify').onclick = () => {
       ssacConnect(g('ssac-key-input')?.value || '', g('ssac-site-input')?.value || '');
     };
-    if (g('btn-ssac-refresh')) g('btn-ssac-refresh').onclick = () => ssacLoadSessions(false);
+    if (g('btn-ssac-refresh')) g('btn-ssac-refresh').onclick = () => { state.chatSessionsSig = ''; ssacLoadSessions(false); };
+    if (g('btn-ssac-settings')) g('btn-ssac-settings').onclick = () => { state.chatShowSettings = true; render(); };
+    if (g('btn-ssac-set-back')) g('btn-ssac-set-back').onclick = () => { state.chatShowSettings = false; render(); ssacLoadSessions(true); };
     if (g('btn-ssac-disconnect')) g('btn-ssac-disconnect').onclick = () => ssacDisconnect();
+    if (g('btn-ssac-disconnect-2')) g('btn-ssac-disconnect-2').onclick = () => ssacDisconnect();
+
+    // Dedicated Chat Alert & Sound Settings Bindings
+    const saveChatPrefs = () => { try { localStorage.setItem('ssac_alert_prefs_v1', JSON.stringify(state.chatPrefs)); } catch (_) {} };
+    if (g('cp-newmsg')) g('cp-newmsg').onchange = (e) => { state.chatPrefs.newMsgAlert = !!e.target.checked; saveChatPrefs(); toast(state.chatPrefs.newMsgAlert ? 'নতুন মেসেজ অ্যালার্ট চালু ✓' : 'মেসেজ অ্যালার্ট বন্ধ'); };
+    if (g('cp-help')) g('cp-help').onchange = (e) => { state.chatPrefs.liveHelpAlarm = !!e.target.checked; saveChatPrefs(); toast(state.chatPrefs.liveHelpAlarm ? 'লাইভ সাপোর্ট অ্যালার্ম চালু ✓' : 'লাইভ সাপোর্ট অ্যালার্ম বন্ধ'); };
+    if (g('cp-repeat')) g('cp-repeat').onchange = (e) => { state.chatPrefs.urgentRepeat = !!e.target.checked; saveChatPrefs(); };
+    if (g('cp-active')) g('cp-active').onchange = (e) => { state.chatPrefs.soundInActiveChat = !!e.target.checked; saveChatPrefs(); };
+    ROOT.querySelectorAll('[data-chat-sound]').forEach(b => b.onclick = () => {
+      const m = b.dataset.chatSound;
+      state.chatSoundMode = m;
+      if (window.SSBPNative && window.SSBPNative.setEventSound) window.SSBPNative.setEventSound('chat', m);
+      render();
+    });
+    if (g('btn-ssac-pick-sound')) g('btn-ssac-pick-sound').onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.pickCustomSoundFor) window.SSBPNative.pickCustomSoundFor('chat');
+      else toast('কাস্টম সাউন্ড পিকার Android APK-তে কাজ করে।');
+    };
+    if (g('btn-ssac-test-msg')) g('btn-ssac-test-msg').onclick = () => {
+      ssacFireAlert('💬 নতুন চ্যাট মেসেজ — টেস্ট', 'হ্যালো ভাই, এই প্রোডাক্টটির দাম কত?', false);
+    };
+    if (g('btn-ssac-test-alarm')) g('btn-ssac-test-alarm').onclick = () => {
+      ssacFireAlert('🆘 লাইভ সাপোর্ট চান — টেস্ট', 'আমি একজন অ্যাডমিনের সাথে সরাসরি কথা বলতে চাই।', !!state.chatPrefs.urgentRepeat);
+    };
 
     if (g('ssac-search-input')) g('ssac-search-input').oninput = (e) => {
       state.chatSearch = e.target.value;
@@ -2728,10 +2978,10 @@
     // Bottom Nav
     ROOT.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
       state.nav = b.dataset.nav; state.detailOrder = null; state.toolSub = 'grid'; state.productSub = 'list';
-      if (state.nav !== 'chat') state.chatActiveSession = null;
+      if (state.nav !== 'chat') { state.chatActiveSession = null; state.chatShowSettings = false; }
       render();
       if (state.nav === 'home') refreshOrdersBackground(true);
-      else if (state.nav === 'chat' && state.chatKey) ssacLoadSessions(false);
+      else if (state.nav === 'chat' && state.chatKey) ssacLoadSessions(state.chatSessions.length > 0);
       else if (state.nav === 'products') refreshProductsBackground(true);
       else if (state.nav === 'profit') refreshProfitBackground(true);
     });

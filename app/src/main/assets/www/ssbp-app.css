@@ -1194,3 +1194,23 @@ body[data-theme="dark"] .ssac-prod-price { color: #34d399; }
   font-family: inherit; font-size: 13.5px; font-weight: 800; flex-shrink: 0;
 }
 .ssac-send-btn:disabled { opacity: 0.6; }
+
+/* ===== v8.4 Dedicated Chat Alert Settings Panel & Live Status Dot ===== */
+.ssac-live-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #4ade80; box-shadow: 0 0 8px rgba(74, 222, 128, 0.85);
+  margin-right: 5px; vertical-align: middle;
+}
+.ssac-sound-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin: 10px 0; }
+.ssac-sound-pill {
+  border: 1.5px solid var(--border); background: var(--card-soft); color: var(--text);
+  border-radius: 12px; padding: 10px 8px; font-family: inherit; font-size: 12px;
+  font-weight: 700; cursor: pointer; text-align: center;
+}
+.ssac-sound-pill.active {
+  background: rgba(14, 124, 102, 0.14); border-color: #0e7c66; color: #047857;
+}
+body[data-theme="dark"] .ssac-sound-pill.active {
+  background: rgba(16, 185, 129, 0.22); border-color: #34d399; color: #6ee7b7;
+}
+.ssac-stat-num { transition: transform .18s ease; }
