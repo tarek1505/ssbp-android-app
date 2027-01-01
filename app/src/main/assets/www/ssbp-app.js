@@ -308,9 +308,14 @@
     runPollOnce();
     if (state.nav === 'home' && !state.detailOrder && !state.modal) refreshOrdersBackground(true);
     if (state.chatKey) {
+      ssacSyncPushConfig();
       if (state.nav === 'chat' && state.chatActiveSession) ssacPollMessages(true);
       else ssacLoadSessions(true);
     }
+  };
+
+  window.onNativeFcmToken = function (tk) {
+    if (tk && state.chatKey) ssacSyncPushConfig(tk);
   };
 
   function applyTheme(key) {
@@ -628,6 +633,7 @@
       startSmartPolling();
       startChatPolling();
       if (state.chatKey) {
+        ssacSyncPushConfig();
         setTimeout(() => { ssacLoadSessions(true); }, 900);
       }
       // Anti-Piracy Direct Server Verification: confirms the connected domain holds a genuine SSBP license
@@ -2035,6 +2041,7 @@
       try { localStorage.setItem('ssac_chat_meta_v1', JSON.stringify(state.chatMeta)); } catch (_) {}
       state.chatShowConnectForm = false;
       state.chatConnecting = false;
+      ssacSyncPushConfig();
       toast('SS AI Chat সফলভাবে কানেক্ট হয়েছে ✓');
       render();
       await ssacLoadSessions(false);
@@ -2045,10 +2052,30 @@
     }
   }
 
+  function ssacSyncPushConfig(overrideToken) {
+    if (!state.chatKey) return;
+    const base = ssacBaseUrl('');
+    const cp = state.chatPrefs || {};
+    if (window.SSBPNative && window.SSBPNative.saveChatPushConfig && base) {
+      window.SSBPNative.saveChatPushConfig(
+        base,
+        state.chatKey,
+        cp.newMsgAlert !== false,
+        cp.liveHelpAlarm !== false,
+        cp.urgentRepeat !== false
+      );
+    }
+    const tk = String(overrideToken || ((window.SSBPNative && window.SSBPNative.getFcmToken) ? window.SSBPNative.getFcmToken() : '') || '').trim();
+    if (tk.length > 20 && base) {
+      ssacRequest('POST', '/register-push', { fcm_token: tk, device: getDeviceName() }, { silent: true }).catch(() => {});
+    }
+  }
+
   function ssacDisconnect() {
     if (!confirm('SS AI Chat ডিসকানেক্ট করবেন? আপনার SS Business Pro অর্ডার ও অন্য সব ফিচার আগের মতোই চালু থাকবে।')) return;
     ssacDeleteSecure('ssac_app_key');
     ssacDeleteSecure('ssac_site_url');
+    if (window.SSBPNative && window.SSBPNative.clearChatPushConfig) window.SSBPNative.clearChatPushConfig();
     try { localStorage.removeItem('ssac_chat_meta_v1'); } catch (_) {}
     state.chatKey = '';
     state.chatSiteUrl = '';
@@ -2241,8 +2268,9 @@
     }).join('')}</div>` : '';
 
     const prefix = m.type === 'voice' ? '🎙️ ' : '';
+    const canDel = (sender === 'admin' || sender === 'ai') && Number(m.id || 0) > 0;
     return `<div class="ssac-mrow ${sender}" data-ssac-mid="${m.id}">
-      <div class="ssac-mwho">${who}${tLabel}</div>
+      <div class="ssac-mwho">${who}${tLabel}${canDel ? `<button type="button" class="ssac-mdel-btn" data-ssac-del-msg="${m.id}" title="মেসেজ মুছুন">🗑️</button>` : ''}</div>
       <div class="ssac-mbub">${prefix}${esc(m.content || '')}</div>
       ${prodHtml}
     </div>`;
@@ -2282,6 +2310,17 @@
         if (incremental && prevMode !== state.chatActiveSession.mode) {
           ssacSyncModeToggleDom(state.chatActiveSession.mode);
         }
+      }
+
+      if (Array.isArray(res.deleted_ids) && res.deleted_ids.length > 0) {
+        const thDel = document.getElementById('ssac-thread');
+        res.deleted_ids.forEach(did => {
+          state.chatMessages = (state.chatMessages || []).filter(m => Number(m.id) !== Number(did));
+          if (thDel) {
+            const node = thDel.querySelector(`[data-ssac-mid="${Number(did)}"]`);
+            if (node) node.remove();
+          }
+        });
       }
 
       const incoming = Array.isArray(res.messages) ? res.messages : [];
@@ -2391,6 +2430,7 @@
           const empty = th.querySelector('.ssac-empty-thread');
           if (empty) empty.remove();
           th.insertAdjacentHTML('beforeend', ssacFormatMessageHtml(msgObj));
+          bindChatProductCardEvents();
           th.scrollTop = th.scrollHeight;
         }
       }
@@ -2399,6 +2439,56 @@
     } finally {
       state.chatSending = false;
       if (btn) btn.disabled = false;
+    }
+  }
+
+  async function ssacDeleteMessage(mid) {
+    if (!state.chatActiveSession || !mid) return;
+    if (!confirm('এই মেসেজটি মুছে ফেলবেন? কাস্টমারের চ্যাট থেকেও এটি চলে যাবে।')) return;
+    const sid = Number(state.chatActiveSession.id);
+    try {
+      const res = await ssacRequest('POST', `/sessions/${sid}/messages/${Number(mid)}/delete`, {}, { silent: true });
+      if (res && res.ok) {
+        state.chatMessages = (state.chatMessages || []).filter(m => Number(m.id) !== Number(mid));
+        const node = document.querySelector(`[data-ssac-mid="${Number(mid)}"]`);
+        if (node) node.remove();
+        toast('মেসেজ মুছে ফেলা হয়েছে ✓');
+      } else {
+        toast('মেসেজ মুছা যায়নি');
+      }
+    } catch (e) {
+      toast(e.message || 'এই ফিচারটির জন্য SS AI Chat v3.0+ প্রয়োজন');
+    }
+  }
+
+  async function ssacLoadSuggestions() {
+    if (!state.chatActiveSession) return;
+    const sid = Number(state.chatActiveSession.id);
+    const btn = document.getElementById('btn-ssac-whisper');
+    const bar = document.getElementById('ssac-whisper-bar');
+    if (!btn || !bar) return;
+    btn.disabled = true;
+    btn.textContent = '⏳';
+    try {
+      const res = await ssacRequest('POST', `/sessions/${sid}/suggest`, {}, { silent: true });
+      if (res && res.ok && Array.isArray(res.suggestions) && res.suggestions.length > 0) {
+        bar.innerHTML = res.suggestions.map((txt, idx) => `<button type="button" class="ssac-wchip" data-ssac-widx="${idx}">${esc(txt)}</button>`).join('');
+        bar.style.display = 'flex';
+        bar.querySelectorAll('[data-ssac-widx]').forEach(ch => {
+          ch.onclick = () => {
+            const inp = document.getElementById('ssac-reply-input');
+            if (inp) { inp.value = res.suggestions[Number(ch.dataset.ssacWidx)] || ''; inp.focus(); }
+            bar.style.display = 'none';
+          };
+        });
+      } else {
+        toast((res && res.error) || 'সাজেশন তৈরি করা যায়নি');
+      }
+    } catch (e) {
+      toast(e.message || 'সাজেশন আনা যায়নি');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨';
     }
   }
 
@@ -2632,7 +2722,10 @@
             : state.chatMessages.map(ssacFormatMessageHtml).join('')}
         </div>
 
+        <div class="ssac-whisper-bar" id="ssac-whisper-bar" style="display:none;"></div>
+
         <form class="ssac-composer" id="ssac-reply-form">
+          <button type="button" class="ssac-whisper-btn" id="btn-ssac-whisper" title="AI দিয়ে রেডি রিপ্লাই সাজেশন নিন">✨</button>
           <input type="text" id="ssac-reply-input" placeholder="রিপ্লাই লিখুন (${esc(ssacAdminName())})..." autocomplete="off">
           <button type="submit" class="ssac-send-btn" id="ssac-reply-send" ${state.chatSending ? 'disabled' : ''}>পাঠান</button>
         </form>
@@ -2690,6 +2783,12 @@
         else window.open(u, '_blank');
       };
     });
+    ROOT.querySelectorAll('[data-ssac-del-msg]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        ssacDeleteMessage(Number(btn.dataset.ssacDelMsg || 0));
+      };
+    });
   }
 
   function bindChatSessionItemEvents() {
@@ -2730,7 +2829,7 @@
     if (g('btn-ssac-disconnect-2')) g('btn-ssac-disconnect-2').onclick = () => ssacDisconnect();
 
     // Dedicated Chat Alert & Sound Settings Bindings
-    const saveChatPrefs = () => { try { localStorage.setItem('ssac_alert_prefs_v1', JSON.stringify(state.chatPrefs)); } catch (_) {} };
+    const saveChatPrefs = () => { try { localStorage.setItem('ssac_alert_prefs_v1', JSON.stringify(state.chatPrefs)); } catch (_) {} ssacSyncPushConfig(); };
     if (g('cp-newmsg')) g('cp-newmsg').onchange = (e) => { state.chatPrefs.newMsgAlert = !!e.target.checked; saveChatPrefs(); toast(state.chatPrefs.newMsgAlert ? 'নতুন মেসেজ অ্যালার্ট চালু ✓' : 'মেসেজ অ্যালার্ট বন্ধ'); };
     if (g('cp-help')) g('cp-help').onchange = (e) => { state.chatPrefs.liveHelpAlarm = !!e.target.checked; saveChatPrefs(); toast(state.chatPrefs.liveHelpAlarm ? 'লাইভ সাপোর্ট অ্যালার্ম চালু ✓' : 'লাইভ সাপোর্ট অ্যালার্ম বন্ধ'); };
     if (g('cp-repeat')) g('cp-repeat').onchange = (e) => { state.chatPrefs.urgentRepeat = !!e.target.checked; saveChatPrefs(); };
@@ -2773,6 +2872,7 @@
     if (g('btn-ssac-del-sess')) g('btn-ssac-del-sess').onclick = () => {
       if (state.chatActiveSession) ssacDeleteSession(state.chatActiveSession.id);
     };
+    if (g('btn-ssac-whisper')) g('btn-ssac-whisper').onclick = () => ssacLoadSuggestions();
     if (g('ssac-reply-form')) g('ssac-reply-form').onsubmit = (e) => {
       e.preventDefault();
       ssacSendReply(g('ssac-reply-input')?.value || '');
