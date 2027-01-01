@@ -233,6 +233,13 @@ class MainActivity : AppCompatActivity() {
                         val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
                         prefs.edit().putString("fcm_token", tk).apply()
                         SsbpFirebaseMessagingService.uploadTokenToStore(applicationContext, tk)
+                        SsbpFirebaseMessagingService.uploadTokenToChatStore(applicationContext, tk)
+                        if (::webView.isInitialized) {
+                            val safeTk = JSONObject.quote(tk)
+                            webView.post {
+                                webView.evaluateJavascript("window.onNativeFcmToken && window.onNativeFcmToken($safeTk);", null)
+                            }
+                        }
                     }
                 }
             }
@@ -323,6 +330,41 @@ class MainActivity : AppCompatActivity() {
         fun playChatChime(repeatCount: Int) {
             val cnt = if (repeatCount > 1) 2 else 1
             runOnUiThread { OrderPollWorker.playChimeDirect(this@MainActivity, "chat", cnt) }
+        }
+
+        @JavascriptInterface
+        fun getFcmToken(): String {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val cached = prefs.getString("fcm_token", "") ?: ""
+            if (cached.length < 20) syncFcmTokenNow()
+            return cached
+        }
+
+        @JavascriptInterface
+        fun saveChatPushConfig(siteUrl: String, chatKey: String, newMsg: Boolean, liveHelp: Boolean, urgentRepeat: Boolean) {
+            val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("chat_push_site", siteUrl.trimEnd('/'))
+                .putString("chat_push_key", chatKey)
+                .putBoolean("chat_alert_new_msg", newMsg)
+                .putBoolean("chat_alert_live_help", liveHelp)
+                .putBoolean("chat_alert_urgent_repeat", urgentRepeat)
+                .apply()
+            val tk = prefs.getString("fcm_token", "") ?: ""
+            if (tk.length > 20) {
+                SsbpFirebaseMessagingService.uploadTokenToChatStore(applicationContext, tk)
+            } else {
+                syncFcmTokenNow()
+            }
+        }
+
+        @JavascriptInterface
+        fun clearChatPushConfig() {
+            getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .remove("chat_push_site")
+                .remove("chat_push_key")
+                .putBoolean("chat_fcm_synced", false)
+                .apply()
         }
 
         @JavascriptInterface

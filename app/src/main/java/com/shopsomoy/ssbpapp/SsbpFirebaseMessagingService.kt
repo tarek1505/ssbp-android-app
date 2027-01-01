@@ -9,11 +9,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * True WooCommerce-Grade Firebase Cloud Messaging Receiver (v8.0):
+ * True WooCommerce-Grade Firebase Cloud Messaging Receiver (v8.5):
  * - 0% background battery drain (uses Google Play Services shared socket)
  * - ZERO persistent foreground service notification
- * - <1 second delivery even when app is swiped away or phone is in deep Doze sleep
- * - Plays user's exact selected Cash Sound immediately
+ * - <1 second delivery for BOTH SS Business Pro Orders AND SS AI Chat Live Alerts!
+ * - Plays user's exact selected Cash Sound or Loud Chat Alarm immediately
  */
 class SsbpFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -22,6 +22,7 @@ class SsbpFirebaseMessagingService : FirebaseMessagingService() {
         val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString("fcm_token", token).apply()
         uploadTokenToStore(applicationContext, token)
+        uploadTokenToChatStore(applicationContext, token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -31,6 +32,17 @@ class SsbpFirebaseMessagingService : FirebaseMessagingService() {
 
         val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
         val ev = d["event"] ?: "new_order"
+
+        if (ev == "chat_human" || ev == "chat_message") {
+            val isHuman = (ev == "chat_human") || (d["urgent"] == "1")
+            if (isHuman && !prefs.getBoolean("chat_alert_live_help", true)) return
+            if (!isHuman && !prefs.getBoolean("chat_alert_new_msg", true)) return
+            val urgentRepeat = isHuman && prefs.getBoolean("chat_alert_urgent_repeat", true)
+            val title = d["title"] ?: if (isHuman) "🆘 লাইভ সাপোর্ট চান" else "💬 নতুন চ্যাট মেসেজ"
+            val body = d["body"] ?: "কাস্টমার একটি নতুন মেসেজ পাঠিয়েছেন"
+            OrderPollWorker.showOrderNotification(applicationContext, title, body, "chat", urgentRepeat)
+            return
+        }
 
         if (ev == "site_error") {
             if (!prefs.getBoolean("alert_site_down", true)) return
@@ -87,6 +99,39 @@ class SsbpFirebaseMessagingService : FirebaseMessagingService() {
                     val code = conn.responseCode
                     if (code == 200) {
                         prefs.edit().putBoolean("fcm_synced", true).apply()
+                    }
+                    conn.disconnect()
+                } catch (_: Exception) {}
+            }.start()
+        }
+
+        fun uploadTokenToChatStore(ctx: Context, token: String) {
+            if (token.length < 20) return
+            val prefs = ctx.getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
+            val chatSite = (prefs.getString("chat_push_site", "") ?: "").trimEnd('/')
+            val chatKey = prefs.getString("chat_push_key", "") ?: ""
+            if (chatSite.isEmpty() || chatKey.isEmpty()) return
+
+            Thread {
+                try {
+                    val url = URL("$chatSite/wp-json/ssac/v1/app/register-push?_t=${System.currentTimeMillis()}")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("X-SSAC-App-Key", chatKey)
+                        setRequestProperty("Authorization", "Bearer $chatKey")
+                    }
+                    val body = JSONObject().apply {
+                        put("fcm_token", token)
+                        put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    }.toString()
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    if (code == 200) {
+                        prefs.edit().putBoolean("chat_fcm_synced", true).apply()
                     }
                     conn.disconnect()
                 } catch (_: Exception) {}
