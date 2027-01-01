@@ -12,8 +12,8 @@ android {
         applicationId = "com.shopsomoy.ssbpapp"
         minSdk = 24
         targetSdk = 34
-        versionCode = 21
-        versionName = "8.5.0"
+        versionCode = 22
+        versionName = "8.5.1"
     }
 
     signingConfigs {
