@@ -29,6 +29,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
         const val PREFS_NAME = "ssbp_app_prefs_v3"
         const val CHANNEL_ID = "ssbp_alerts_v6_realtime"
         const val CHAT_CHANNEL_ID = "ssbp_chat_alerts_v1_loud"
+        private val notifIdSeq = java.util.concurrent.atomic.AtomicInteger(3000)
 
         @Volatile
         private var activePlayer: MediaPlayer? = null
@@ -315,7 +316,7 @@ class OrderPollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
                 .build()
 
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+            nm.notify(notifIdSeq.incrementAndGet(), notif)
         }
     }
 }

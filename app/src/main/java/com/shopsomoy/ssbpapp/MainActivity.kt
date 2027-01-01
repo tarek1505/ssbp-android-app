@@ -214,7 +214,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("fcm_synced", false)) {
+        val hasChat = !(prefs.getString("chat_push_key", "") ?: "").isEmpty()
+        val lastSync = prefs.getLong("fcm_last_sync_ms", 0L)
+        val stale = (System.currentTimeMillis() - lastSync) > 12L * 3600L * 1000L
+        if (!prefs.getBoolean("fcm_synced", false) || (hasChat && !prefs.getBoolean("chat_fcm_synced", false)) || stale) {
+            prefs.edit().putLong("fcm_last_sync_ms", System.currentTimeMillis()).apply()
             syncFcmTokenNow()
         }
         if (::webView.isInitialized) {

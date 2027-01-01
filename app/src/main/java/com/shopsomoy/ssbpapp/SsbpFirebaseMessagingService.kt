@@ -17,6 +17,11 @@ import java.net.URL
  */
 class SsbpFirebaseMessagingService : FirebaseMessagingService() {
 
+    override fun onCreate() {
+        super.onCreate()
+        OrderPollWorker.ensureChannel(applicationContext)
+    }
+
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
