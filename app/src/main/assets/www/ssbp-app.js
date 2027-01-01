@@ -439,10 +439,24 @@
 
   window.onNativeQrScanned = async function (rawText) {
     try {
-      const parsed = JSON.parse(rawText);
+      const trimmed = String(rawText || '').trim();
+      // 1-Click SS AI Chat QR Code auto-detect (works from Chat tab OR anywhere!)
+      if (trimmed.startsWith('ssac_')) {
+        state.nav = 'chat';
+        toast('SS AI Chat কানেক্ট হচ্ছে...');
+        await ssacConnect(trimmed, '');
+        return;
+      }
+      const parsed = JSON.parse(trimmed);
+      if (parsed && (parsed.type === 'ssac_connect' || (typeof parsed.key === 'string' && parsed.key.startsWith('ssac_')))) {
+        state.nav = 'chat';
+        toast('SS AI Chat কানেক্ট হচ্ছে...');
+        await ssacConnect(parsed.key, parsed.site || '');
+        return;
+      }
       const siteUrl = normalizeSiteUrl(parsed.u || '');
       const code = String(parsed.p || '').trim();
-      if (!siteUrl || !code) throw new Error('সঠিক SS Business Pro QR কোড নয়।');
+      if (!siteUrl || !code) throw new Error('সঠিক SS Business Pro বা SS AI Chat QR কোড নয়।');
       toast('কানেক্ট হচ্ছে...');
       const res = await fetch(siteUrl + '/wp-json/ssbp-app/v1/auth/pair', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2590,7 +2604,8 @@
             </div>
           </div>
 
-          <button class="ssac-btn-connect" id="btn-ssac-toggle-connect">🔑 Secret Code দিয়ে কানেক্ট করুন</button>
+          <button class="ssac-btn-connect" id="btn-ssac-scan-qr">📷 QR কোড স্ক্যান করে ১-ক্লিকে কানেক্ট করুন</button>
+          <button class="ssac-btn-buy" id="btn-ssac-toggle-connect" style="margin-bottom:8px;">🔑 Secret Code হাতে বসিয়ে কানেক্ট করুন</button>
           <button class="ssac-btn-buy" id="btn-ssac-buy">🌐 বিস্তারিত জানুন / কিনুন →</button>
 
           ${state.chatShowConnectForm ? `<div class="ssac-connect-box">
@@ -2806,6 +2821,15 @@
 
   function bindChatEvents() {
     const g = id => document.getElementById(id);
+    if (g('btn-ssac-scan-qr')) g('btn-ssac-scan-qr').onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.scanQr) {
+        window.SSBPNative.scanQr();
+      } else {
+        toast('QR স্ক্যানার Android APK-তে কাজ করে — নিচে Secret Code বসান।');
+        state.chatShowConnectForm = true;
+        render();
+      }
+    };
     if (g('btn-ssac-toggle-connect')) g('btn-ssac-toggle-connect').onclick = () => {
       state.chatShowConnectForm = !state.chatShowConnectForm;
       state.chatConnectErr = '';
