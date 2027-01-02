@@ -45,7 +45,9 @@ class SsbpFirebaseMessagingService : FirebaseMessagingService() {
             val urgentRepeat = isHuman && prefs.getBoolean("chat_alert_urgent_repeat", true)
             val title = d["title"] ?: if (isHuman) "🆘 লাইভ সাপোর্ট চান" else "💬 নতুন চ্যাট মেসেজ"
             val body = d["body"] ?: "কাস্টমার একটি নতুন মেসেজ পাঠিয়েছেন"
+            val sid = d["session_id"]?.toIntOrNull() ?: 0
             OrderPollWorker.showOrderNotification(applicationContext, title, body, "chat", urgentRepeat)
+            MainActivity.notifyChatPushArrived(sid)
             return
         }
 

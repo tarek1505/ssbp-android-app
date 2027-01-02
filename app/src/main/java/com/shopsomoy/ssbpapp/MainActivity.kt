@@ -38,6 +38,20 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        @Volatile
+        private var liveActivityRef: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun notifyChatPushArrived(sessionId: Int) {
+            val act = liveActivityRef?.get() ?: return
+            act.runOnUiThread {
+                if (act::webView.isInitialized) {
+                    act.webView.evaluateJavascript("window.onNativeChatPush && window.onNativeChatPush($sessionId);", null)
+                }
+            }
+        }
+    }
+
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var printWebView: WebView? = null
@@ -213,6 +227,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        liveActivityRef = java.lang.ref.WeakReference(this)
         val prefs = getSharedPreferences(OrderPollWorker.PREFS_NAME, Context.MODE_PRIVATE)
         val hasChat = !(prefs.getString("chat_push_key", "") ?: "").isEmpty()
         val lastSync = prefs.getLong("fcm_last_sync_ms", 0L)
@@ -885,6 +900,90 @@ class MainActivity : AppCompatActivity() {
                     resObj.put("ok", false)
                     resObj.put("status", 0)
                     resObj.put("error", e.message ?: "নেটওয়ার্ক সংযোগ ব্যর্থ")
+                    resObj.put("body", "")
+                }
+                val safeId = JSONObject.quote(reqId)
+                val safeRes = JSONObject.quote(resObj.toString())
+                webView.post {
+                    webView.evaluateJavascript("window.__ssbpNativeHttpDone && window.__ssbpNativeHttpDone($safeId, $safeRes);", null)
+                }
+            }.start()
+        }
+
+        // ==================== CORS-FREE MULTIPART IMAGE UPLOAD (SS AI CHAT v3.1+) ====================
+
+        @JavascriptInterface
+        fun nativeHttpUploadBase64(
+            reqId: String,
+            url: String,
+            headersJson: String,
+            fieldName: String,
+            fileName: String,
+            mimeType: String,
+            base64Data: String,
+            extraFieldsJson: String
+        ) {
+            Thread {
+                val resObj = JSONObject()
+                try {
+                    val boundary = "----SSBPBoundary${System.currentTimeMillis()}"
+                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 25000
+                    conn.useCaches = false
+                    conn.doOutput = true
+                    conn.setRequestProperty("Cache-Control", "no-store, no-cache")
+                    conn.setRequestProperty("Accept", "application/json")
+                    conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                    if (headersJson.isNotEmpty()) {
+                        try {
+                            val hObj = JSONObject(headersJson)
+                            val keys = hObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                conn.setRequestProperty(k, hObj.optString(k, ""))
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    val imgBytes = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT)
+                    val crlf = "\r\n"
+                    conn.outputStream.use { os ->
+                        if (extraFieldsJson.isNotEmpty()) {
+                            try {
+                                val exObj = JSONObject(extraFieldsJson)
+                                val keys = exObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = exObj.optString(k, "")
+                                    os.write("--$boundary$crlf".toByteArray(Charsets.UTF_8))
+                                    os.write("Content-Disposition: form-data; name=\"$k\"$crlf$crlf".toByteArray(Charsets.UTF_8))
+                                    os.write(v.toByteArray(Charsets.UTF_8))
+                                    os.write(crlf.toByteArray(Charsets.UTF_8))
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        val safeFn = fileName.ifEmpty { "photo.jpg" }.replace("\"", "")
+                        val safeMime = mimeType.ifEmpty { "image/jpeg" }
+                        val safeField = fieldName.ifEmpty { "image" }
+                        os.write("--$boundary$crlf".toByteArray(Charsets.UTF_8))
+                        os.write("Content-Disposition: form-data; name=\"$safeField\"; filename=\"$safeFn\"$crlf".toByteArray(Charsets.UTF_8))
+                        os.write("Content-Type: $safeMime$crlf$crlf".toByteArray(Charsets.UTF_8))
+                        os.write(imgBytes)
+                        os.write("$crlf--$boundary--$crlf".toByteArray(Charsets.UTF_8))
+                        os.flush()
+                    }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                    val respText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    conn.disconnect()
+                    resObj.put("ok", code in 200..299)
+                    resObj.put("status", code)
+                    resObj.put("body", respText)
+                } catch (e: Exception) {
+                    resObj.put("ok", false)
+                    resObj.put("status", 0)
+                    resObj.put("error", e.message ?: "ছবি আপলোড ব্যর্থ হয়েছে")
                     resObj.put("body", "")
                 }
                 val safeId = JSONObject.quote(reqId)
