@@ -128,6 +128,14 @@
     chatLastMsgId: 0,
     chatSeenIds: {},
     chatSending: false,
+    // v8.6: Per-session instant cache, image preview queue & multi-select bulk delete
+    chatMsgCache: readJson('ssac_msg_cache_v1', {}),
+    chatSelectedIds: {},
+    chatPendingImgBase64: '',
+    chatPendingImgMime: '',
+    chatPendingImgName: '',
+    chatPendingImgUrl: '',
+    chatPendingImgPreview: '',
     // v8.4: Zero-flicker diffing, loud unique message/live-support alarm & dedicated chat settings
     chatShowSettings: false,
     chatSessionsSig: '',
@@ -316,6 +324,15 @@
 
   window.onNativeFcmToken = function (tk) {
     if (tk && state.chatKey) ssacSyncPushConfig(tk);
+  };
+
+  window.onNativeChatPush = function (sid) {
+    if (!state.chatKey || state.licenseLocked) return;
+    if (state.nav === 'chat' && state.chatActiveSession && (!sid || Number(state.chatActiveSession.id) === Number(sid))) {
+      ssacPollMessages(true);
+    } else {
+      ssacLoadSessions(true);
+    }
   };
 
   function applyTheme(key) {
@@ -2137,6 +2154,15 @@
         id: Number(s && s.id || 0),
         visitor_name: String((s && (s.visitor_name || s.name)) || `ভিজিটর #${(s && s.id) || ''}`),
         visitor_phone: String((s && (s.visitor_phone || s.phone)) || ''),
+        visitor_device: String((s && s.visitor_device) || ''),
+        visitor_note: String((s && s.visitor_note) || ''),
+        visitor_ip: String((s && s.visitor_ip) || ''),
+        visit_count: Number((s && s.visit_count) || 1),
+        last_product_id: Number((s && s.last_product_id) || 0),
+        last_product_title: String((s && s.last_product_title) || ''),
+        last_product_image: String((s && s.last_product_image) || ''),
+        last_product_url: String((s && s.last_product_url) || ''),
+        last_page_url: String((s && s.last_page_url) || ''),
         mode: (s && s.mode === 'human') ? 'human' : 'ai',
         needs_human: !!(s && s.needs_human),
         unread_admin: Number((s && (s.unread_admin ?? s.unread)) || 0),
@@ -2190,6 +2216,209 @@
     state.chatBaselineReady = true;
   }
 
+  function ssacSaveMsgCache(sid, msgs) {
+    if (!sid || !Array.isArray(msgs)) return;
+    try {
+      const cache = state.chatMsgCache || {};
+      cache[String(sid)] = msgs.slice(-60);
+      const keys = Object.keys(cache);
+      if (keys.length > 25) {
+        keys.slice(0, keys.length - 25).forEach(k => delete cache[k]);
+      }
+      state.chatMsgCache = cache;
+      localStorage.setItem('ssac_msg_cache_v1', JSON.stringify(cache));
+    } catch (_) {}
+  }
+
+  function ssacOpenImageLightbox(url) {
+    if (!url) return;
+    const old = document.getElementById('ssac-chat-lb');
+    if (old) old.remove();
+    const ov = document.createElement('div');
+    ov.id = 'ssac-chat-lb';
+    ov.className = 'img-lightbox';
+    ov.innerHTML = `<img src="${esc(url)}" alt="Photo">
+      <div class="img-lb-actions">
+        <button type="button" class="btn-primary-full" id="ssac-lb-copy" style="height:40px;font-size:12.5px;">📋 কপি</button>
+        <button type="button" class="btn-send-sm" id="ssac-lb-save" style="height:40px;flex:1;background:#059669;font-size:12.5px;">⬇️ সেভ</button>
+        <button type="button" class="btn-send-sm soft" id="ssac-lb-close" style="height:40px;padding:0 14px;font-size:14px;">✕</button>
+      </div>`;
+    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+    document.body.appendChild(ov);
+    const cp = document.getElementById('ssac-lb-copy');
+    const sv = document.getElementById('ssac-lb-save');
+    const cl = document.getElementById('ssac-lb-close');
+    if (cl) cl.onclick = () => ov.remove();
+    if (cp) cp.onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.copyImageToClipboard) window.SSBPNative.copyImageToClipboard(url);
+      else if (window.SSBPNative && window.SSBPNative.copyText) { window.SSBPNative.copyText(url); toast('লিংক কপি হয়েছে ✓'); }
+    };
+    if (sv) sv.onclick = () => {
+      if (window.SSBPNative && window.SSBPNative.downloadImage) window.SSBPNative.downloadImage(url, 'SSAC-Photo.jpg');
+      else window.open(url, '_blank');
+    };
+  }
+
+  function ssacClearPendingImage() {
+    state.chatPendingImgBase64 = '';
+    state.chatPendingImgMime = '';
+    state.chatPendingImgName = '';
+    state.chatPendingImgUrl = '';
+    state.chatPendingImgPreview = '';
+    const bar = document.getElementById('ssac-img-prev-bar');
+    if (bar) bar.style.display = 'none';
+  }
+
+  function ssacShowPendingImage(previewSrc, label) {
+    const bar = document.getElementById('ssac-img-prev-bar');
+    const th = document.getElementById('ssac-img-prev-thumb');
+    const lb = document.getElementById('ssac-img-prev-lbl');
+    if (th) th.src = previewSrc || '';
+    if (lb) lb.textContent = label || '🖼️ ছবি পাঠানোর জন্য প্রস্তুত';
+    if (bar) bar.style.display = 'flex';
+  }
+
+  function ssacCompressFileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = reject;
+        img.onload = () => {
+          const maxSide = 1080;
+          let w = img.width, h = img.height;
+          if (w > maxSide || h > maxSide) {
+            if (w > h) { h = Math.round(h * (maxSide / w)); w = maxSide; }
+            else { w = Math.round(w * (maxSide / h)); h = maxSide; }
+          }
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').drawImage(img, 0, 0, w, h);
+          const dataUrl = c.toDataURL('image/jpeg', 0.82);
+          const b64 = dataUrl.split(',')[1] || '';
+          resolve({ base64: b64, dataUrl, mime: 'image/jpeg', name: (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg' });
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function ssacUploadImageBase64(sid, base64Data, fileName, mimeType, caption, adminName) {
+    const key = state.chatKey;
+    const base = ssacBaseUrl('');
+    if (!base || !key) throw new Error('কানেকশন পাওয়া যায়নি।');
+    const url = `${base}/wp-json/ssac/v1/app/sessions/${Number(sid)}/image?_t=${Date.now()}`;
+    const headers = { 'X-SSAC-App-Key': key, 'Authorization': 'Bearer ' + key };
+
+    if (window.SSBPNative && window.SSBPNative.nativeHttpUploadBase64) {
+      const reqId = 'ssac_up_' + (nativeHttpSeq++) + '_' + Date.now();
+      const extra = JSON.stringify({ caption: caption || '', admin_name: adminName || '' });
+      const res = await new Promise((resolve) => {
+        nativeHttpPending[reqId] = { resolve };
+        setTimeout(() => {
+          if (nativeHttpPending[reqId]) {
+            delete nativeHttpPending[reqId];
+            resolve({ ok: false, status: 0, body: '', error: 'ছবি আপলোডে সময় বেশি লাগছে।' });
+          }
+        }, 28000);
+        window.SSBPNative.nativeHttpUploadBase64(reqId, url, JSON.stringify(headers), 'image', fileName || 'photo.jpg', mimeType || 'image/jpeg', base64Data, extra);
+      });
+      let data = {};
+      try { data = res.body ? JSON.parse(res.body) : {}; } catch (_) {}
+      if (!res.ok) throw new Error(data.message || res.error || `ছবি আপলোড ব্যর্থ (HTTP ${res.status || 0})`);
+      return data;
+    }
+
+    // Browser preview fallback
+    const bin = atob(base64Data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const fd = new FormData();
+    fd.append('image', new Blob([bytes], { type: mimeType || 'image/jpeg' }), fileName || 'photo.jpg');
+    fd.append('caption', caption || '');
+    fd.append('admin_name', adminName || '');
+    const r = await fetch(url, { method: 'POST', headers, body: fd });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.message || 'ছবি আপলোড ব্যর্থ');
+    return d;
+  }
+
+  function ssacUpdateBulkBarDom() {
+    const ids = Object.keys(state.chatSelectedIds || {}).filter(k => state.chatSelectedIds[k]);
+    const delBtn = document.getElementById('btn-ssac-bulk-del');
+    const allChk = document.getElementById('ssac-select-all');
+    if (delBtn) {
+      if (ids.length > 0) {
+        delBtn.style.display = 'inline-flex';
+        delBtn.textContent = `🗑️ মুছুন (${ids.length})`;
+      } else {
+        delBtn.style.display = 'none';
+      }
+    }
+    if (allChk) {
+      allChk.checked = (state.chatSessions || []).length > 0 && ids.length === state.chatSessions.length;
+    }
+  }
+
+  async function ssacBulkDeleteSelected() {
+    const ids = Object.keys(state.chatSelectedIds || {}).filter(k => state.chatSelectedIds[k]).map(Number).filter(n => n > 0);
+    if (!ids.length) return;
+    if (!confirm(`সিলেক্ট করা ${ids.length}টি চ্যাট স্থায়ীভাবে মুছে ফেলবেন?`)) return;
+    try {
+      const res = await ssacRequest('POST', '/sessions/bulk-delete', { ids }, { silent: true });
+      if (res && res.ok) {
+        ids.forEach(id => {
+          delete state.chatSelectedIds[id];
+          if (state.chatMsgCache) delete state.chatMsgCache[String(id)];
+        });
+        state.chatSessions = (state.chatSessions || []).filter(s => !ids.includes(Number(s.id)));
+        state.chatSessionsSig = '';
+        ssacUpdateInboxDomInPlace();
+        ssacUpdateBulkBarDom();
+        toast(`${ids.length}টি চ্যাট মুছে ফেলা হয়েছে ✓`);
+        ssacLoadSessions(true);
+      } else {
+        toast((res && res.message) || 'বাল্ক ডিলিট ব্যর্থ হয়েছে');
+      }
+    } catch (e) {
+      toast(e.message || 'বাল্ক ডিলিটের জন্য SS AI Chat v3.1+ প্রয়োজন');
+    }
+  }
+
+  async function ssacEditActiveVisitor() {
+    if (!state.chatActiveSession) return;
+    const s = state.chatActiveSession;
+    const nextName = prompt('কাস্টমারের নাম লিখুন:', s.visitor_name || '');
+    if (nextName === null) return;
+    const nextNote = prompt('কাস্টমার সম্পর্কে ছোট নোট (যেমন: লাল ব্যাগ চায় / VIP):', s.visitor_note || '');
+    if (nextNote === null) return;
+    const cleanName = nextName.trim();
+    const cleanNote = nextNote.trim();
+    try {
+      const res = await ssacRequest('POST', `/sessions/${Number(s.id)}/visitor`, {
+        visitor_name: cleanName,
+        visitor_note: cleanNote,
+      }, { silent: true });
+      if (res && res.ok) {
+        s.visitor_name = cleanName || `ভিজিটর #${s.id}`;
+        s.visitor_note = cleanNote;
+        const nameEl = document.getElementById('ssac-hdr-name');
+        const noteEl = document.getElementById('ssac-hdr-note');
+        if (nameEl) nameEl.textContent = s.visitor_name;
+        if (noteEl) {
+          if (cleanNote) { noteEl.textContent = `📝 ${cleanNote}`; noteEl.style.display = 'inline-block'; }
+          else { noteEl.style.display = 'none'; }
+        }
+        state.chatSessionsSig = '';
+        toast('কাস্টমারের তথ্য সেভ হয়েছে ✓');
+      }
+    } catch (e) {
+      toast(e.message || 'সেভ করা যায়নি');
+    }
+  }
+
   function ssacUpdateInboxDomInPlace() {
     const st = state.chatStats || {};
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
@@ -2204,6 +2433,7 @@
     if (listWrap) {
       listWrap.innerHTML = renderChatSessionItemsHtml();
       bindChatSessionItemEvents();
+      ssacUpdateBulkBarDom();
     }
   }
 
@@ -2230,7 +2460,8 @@
           q: state.chatSearch,
           st: nextStats,
           rows: nextSessions.map(s => [
-            s.id, s.visitor_name, s.visitor_phone, s.mode, s.needs_human ? 1 : 0,
+            s.id, s.visitor_name, s.visitor_phone, s.visitor_device, s.visitor_note,
+            s.last_product_title, s.mode, s.needs_human ? 1 : 0,
             s.unread_admin, s.order_id, s.preview, s.online ? 1 : 0, s.time_ago
           ]),
         });
@@ -2266,6 +2497,9 @@
         ? `🤖 ${esc(m.sender_name || (state.chatMeta && state.chatMeta.assistant_name) || 'AI')}`
         : `👤 ${esc(m.sender_name || (state.chatActiveSession && state.chatActiveSession.visitor_name) || 'কাস্টমার')}`);
     const tLabel = m.time_label ? ` · ${esc(m.time_label)}` : '';
+    const tickHtml = sender === 'admin'
+      ? `<span class="ssac-mtick ${m._pending ? 'pending' : 'sent'}">${m._pending ? '⏳' : '✓✓'}</span>`
+      : '';
     const prods = Array.isArray(m.products) ? m.products : [];
     const prodHtml = prods.length > 0 ? `<div class="ssac-prod-list">${prods.map(p => {
       const pUrl = p.url || '';
@@ -2281,26 +2515,60 @@
       </div>`;
     }).join('')}</div>` : '';
 
+    const imgUrl = m.image_url || m._local_img || '';
+    const rawTxt = String(m.content || '').trim();
+    const isDefaultImgCap = !rawTxt || rawTxt === '🖼️ ছবি পাঠানো হয়েছে' || rawTxt === '📸 একটি ছবি পাঠিয়েছেন' || rawTxt === '📸 একটি পণ্যের ছবি পাঠিয়েছেন';
     const prefix = m.type === 'voice' ? '🎙️ ' : '';
-    const canDel = (sender === 'admin' || sender === 'ai') && Number(m.id || 0) > 0;
-    return `<div class="ssac-mrow ${sender}" data-ssac-mid="${m.id}">
-      <div class="ssac-mwho">${who}${tLabel}${canDel ? `<button type="button" class="ssac-mdel-btn" data-ssac-del-msg="${m.id}" title="মেসেজ মুছুন">🗑️</button>` : ''}</div>
-      <div class="ssac-mbub">${prefix}${esc(m.content || '')}</div>
+    const bubBody = imgUrl
+      ? `<img class="ssac-msg-img" src="${esc(imgUrl)}" data-ssac-zoom="${esc(imgUrl)}" alt="Photo">${!isDefaultImgCap ? `<div class="ssac-msg-cap">${esc(rawTxt)}</div>` : ''}`
+      : `${prefix}${esc(rawTxt)}`;
+
+    const midAttr = m._tmpId ? `data-ssac-tmp="${esc(m._tmpId)}"` : `data-ssac-mid="${m.id}"`;
+    const canDel = !m._pending && (sender === 'admin' || sender === 'ai') && Number(m.id || 0) > 0;
+    return `<div class="ssac-mrow ${sender}" ${midAttr}>
+      <div class="ssac-mwho">${who}${tLabel}${tickHtml}${canDel ? `<button type="button" class="ssac-mdel-btn" data-ssac-del-msg="${m.id}" title="মেসেজ মুছুন">🗑️</button>` : ''}</div>
+      <div class="ssac-mbub">${bubBody}</div>
       ${prodHtml}
     </div>`;
   }
 
   async function ssacOpenSession(sid) {
-    const found = (state.chatSessions || []).find(s => Number(s.id) === Number(sid));
-    state.chatActiveSession = found ? Object.assign({}, found) : { id: Number(sid), visitor_name: `ভিজিটর #${sid}`, mode: 'ai' };
-    state.chatMessages = [];
-    state.chatLastMsgId = 0;
+    const numSid = Number(sid);
+    const found = (state.chatSessions || []).find(s => Number(s.id) === numSid);
+    state.chatActiveSession = found ? Object.assign({}, found) : { id: numSid, visitor_name: `ভিজিটর #${numSid}`, mode: 'ai' };
+    ssacClearPendingImage();
+
+    // Instant 0ms render from local per-session cache (ZERO blank screen / loading flash!)
+    const cached = (state.chatMsgCache && Array.isArray(state.chatMsgCache[String(numSid)])) ? state.chatMsgCache[String(numSid)] : [];
+    state.chatMessages = cached.slice();
     state.chatSeenIds = {};
+    state.chatLastMsgId = 0;
+    for (const m of state.chatMessages) {
+      const mid = Number(m.id || 0);
+      if (mid > 0) {
+        state.chatSeenIds[mid] = true;
+        if (mid > state.chatLastMsgId) state.chatLastMsgId = mid;
+      }
+    }
+
     render();
-    await ssacPollMessages(false);
+    const th = document.getElementById('ssac-thread');
+    if (th) th.scrollTop = th.scrollHeight;
+
+    // Silently pull ONLY new messages (incremental when cached, else full once) with ZERO screen rebuild!
+    await ssacPollMessages(cached.length > 0);
+    // Clear unread locally on the inbox list without flicker
+    if (found && found.unread_admin > 0) {
+      found.unread_admin = 0;
+      if (state.chatStats && state.chatStats.unread > 0) {
+        state.chatStats.unread = Math.max(0, state.chatStats.unread - 1);
+        ssacUpdateNavBadge();
+      }
+    }
   }
 
   function ssacCloseThread() {
+    ssacClearPendingImage();
     state.chatActiveSession = null;
     state.chatMessages = [];
     state.chatLastMsgId = 0;
@@ -2314,27 +2582,33 @@
     const sid = Number(state.chatActiveSession.id);
     const sinceId = incremental ? state.chatLastMsgId : 0;
     try {
-      const res = await ssacRequest('GET', `/sessions/${sid}/messages?since_id=${sinceId}`, null, { silent: incremental });
+      const res = await ssacRequest('GET', `/sessions/${sid}/messages?since_id=${sinceId}`, null, { silent: true });
       if (!res || !res.ok || !state.chatActiveSession || Number(state.chatActiveSession.id) !== sid) return;
 
       if (res.session) {
         const prevMode = state.chatActiveSession.mode;
         state.chatActiveSession = Object.assign({}, state.chatActiveSession, res.session);
-        // Sync mode switch visually in-place without rebuilding composer
-        if (incremental && prevMode !== state.chatActiveSession.mode) {
+        // Sync mode switch & header metadata silently in-place without rebuilding composer!
+        if (prevMode !== state.chatActiveSession.mode) {
           ssacSyncModeToggleDom(state.chatActiveSession.mode);
         }
+        const nameEl = document.getElementById('ssac-hdr-name');
+        if (nameEl && res.session.visitor_name) nameEl.textContent = res.session.visitor_name;
       }
 
       if (Array.isArray(res.deleted_ids) && res.deleted_ids.length > 0) {
         const thDel = document.getElementById('ssac-thread');
+        let removedAny = false;
         res.deleted_ids.forEach(did => {
+          const prevLen = state.chatMessages.length;
           state.chatMessages = (state.chatMessages || []).filter(m => Number(m.id) !== Number(did));
+          if (state.chatMessages.length !== prevLen) removedAny = true;
           if (thDel) {
             const node = thDel.querySelector(`[data-ssac-mid="${Number(did)}"]`);
             if (node) node.remove();
           }
         });
+        if (removedAny) ssacSaveMsgCache(sid, state.chatMessages);
       }
 
       const incoming = Array.isArray(res.messages) ? res.messages : [];
@@ -2350,27 +2624,32 @@
         added.push(m);
       }
 
-      if (!incremental) {
-        render();
-        const th = document.getElementById('ssac-thread');
-        if (th) th.scrollTop = th.scrollHeight;
-      } else if (added.length > 0) {
+      if (added.length > 0) {
+        ssacSaveMsgCache(sid, state.chatMessages);
         // Play loud unique alert when customer sends a live message while this chat is open
-        const newCustMsgs = added.filter(m => m.sender === 'customer');
-        if (newCustMsgs.length > 0 && state.chatPrefs.newMsgAlert && state.chatPrefs.soundInActiveChat) {
-          const last = newCustMsgs[newCustMsgs.length - 1];
-          const cname = (state.chatActiveSession && state.chatActiveSession.visitor_name) || 'কাস্টমার';
-          const isUrgent = !!(state.chatActiveSession && state.chatActiveSession.needs_human && state.chatPrefs.liveHelpAlarm && state.chatPrefs.urgentRepeat);
-          ssacFireAlert(`💬 ${cname}`, last.content || 'নতুন মেসেজ', isUrgent);
+        if (incremental) {
+          const newCustMsgs = added.filter(m => m.sender === 'customer');
+          if (newCustMsgs.length > 0 && state.chatPrefs.newMsgAlert && state.chatPrefs.soundInActiveChat) {
+            const last = newCustMsgs[newCustMsgs.length - 1];
+            const cname = (state.chatActiveSession && state.chatActiveSession.visitor_name) || 'কাস্টমার';
+            const isUrgent = !!(state.chatActiveSession && state.chatActiveSession.needs_human && state.chatPrefs.liveHelpAlarm && state.chatPrefs.urgentRepeat);
+            ssacFireAlert(`💬 ${cname}`, last.content || 'নতুন মেসেজ', isUrgent);
+          }
         }
         const th = document.getElementById('ssac-thread');
         if (th) {
           const empty = th.querySelector('.ssac-empty-thread');
           if (empty) empty.remove();
-          const nearBottom = (th.scrollHeight - th.scrollTop - th.clientHeight) < 120;
+          const nearBottom = !incremental || (th.scrollHeight - th.scrollTop - th.clientHeight) < 150;
           th.insertAdjacentHTML('beforeend', added.map(ssacFormatMessageHtml).join(''));
           bindChatProductCardEvents();
           if (nearBottom) th.scrollTop = th.scrollHeight;
+        }
+      } else if (!incremental && state.chatMessages.length === 0) {
+        const th = document.getElementById('ssac-thread');
+        if (th) {
+          const empty = th.querySelector('.ssac-empty-thread');
+          if (empty) empty.textContent = 'এখনো কোনো মেসেজ নেই।';
         }
       }
     } catch (e) {
@@ -2410,27 +2689,74 @@
   async function ssacSendReply(rawText) {
     if (!state.chatActiveSession || state.chatSending) return;
     const text = String(rawText || '').trim();
-    if (!text) return;
+    const hasImg = !!(state.chatPendingImgBase64 || state.chatPendingImgUrl);
+    if (!text && !hasImg) return;
+
     const sid = Number(state.chatActiveSession.id);
     const inp = document.getElementById('ssac-reply-input');
     const btn = document.getElementById('ssac-reply-send');
+    const th = document.getElementById('ssac-thread');
+    const adminName = ssacAdminName();
+    const tmpId = 'tmp_' + Date.now() + '_' + Math.floor(Math.random() * 999);
+
+    // Snapshot pending image & clear composer IMMEDIATELY (0ms Optimistic UI!)
+    const imgB64 = state.chatPendingImgBase64;
+    const imgMime = state.chatPendingImgMime;
+    const imgName = state.chatPendingImgName;
+    const imgUrl = state.chatPendingImgUrl;
+    const imgPrev = state.chatPendingImgPreview || imgUrl;
+
+    if (inp) inp.value = '';
+    ssacClearPendingImage();
+    state.chatActiveSession.mode = 'human';
+    ssacSyncModeToggleDom('human');
+
+    const optimisticObj = {
+      id: 0,
+      _tmpId: tmpId,
+      _pending: true,
+      _local_img: hasImg ? imgPrev : '',
+      sender: 'admin',
+      sender_name: adminName,
+      type: hasImg ? 'image' : 'text',
+      content: text || (hasImg ? '🖼️ ছবি পাঠানো হয়েছে' : ''),
+      image_url: hasImg ? imgPrev : '',
+      products: [],
+      time_label: 'এখনই',
+    };
+
+    if (th) {
+      const empty = th.querySelector('.ssac-empty-thread');
+      if (empty) empty.remove();
+      th.insertAdjacentHTML('beforeend', ssacFormatMessageHtml(optimisticObj));
+      bindChatProductCardEvents();
+      th.scrollTop = th.scrollHeight;
+    }
+
     state.chatSending = true;
     if (btn) btn.disabled = true;
     try {
-      const adminName = ssacAdminName();
-      const res = await ssacRequest('POST', `/sessions/${sid}/reply`, { message: text, admin_name: adminName }, { silent: true });
+      let res;
+      if (imgB64) {
+        res = await ssacUploadImageBase64(sid, imgB64, imgName, imgMime, text, adminName);
+      } else if (imgUrl) {
+        res = await ssacRequest('POST', `/sessions/${sid}/image`, { image_url: imgUrl, caption: text, admin_name: adminName }, { silent: true });
+      } else {
+        res = await ssacRequest('POST', `/sessions/${sid}/reply`, { message: text, admin_name: adminName }, { silent: true });
+      }
+
       if (res && res.ok) {
-        if (inp) inp.value = '';
         state.chatActiveSession.mode = res.mode || 'human';
         ssacSyncModeToggleDom(state.chatActiveSession.mode);
         const mid = Number(res.message_id || 0);
-        const msgObj = {
+        const finalObj = {
           id: mid || Date.now(),
           sender: 'admin',
           sender_name: res.sender_name || adminName,
           sender_avatar: res.sender_avatar || '',
-          type: 'text',
-          content: text,
+          type: hasImg ? 'image' : 'text',
+          content: res.content || text || '',
+          image_url: res.image_url || (hasImg ? imgPrev : ''),
           products: [],
           time_label: res.time_label || '',
         };
@@ -2438,17 +2764,22 @@
           state.chatSeenIds[mid] = true;
           if (mid > state.chatLastMsgId) state.chatLastMsgId = mid;
         }
-        state.chatMessages.push(msgObj);
-        const th = document.getElementById('ssac-thread');
-        if (th) {
-          const empty = th.querySelector('.ssac-empty-thread');
-          if (empty) empty.remove();
-          th.insertAdjacentHTML('beforeend', ssacFormatMessageHtml(msgObj));
+        state.chatMessages.push(finalObj);
+        ssacSaveMsgCache(sid, state.chatMessages);
+
+        // Seamlessly swap optimistic bubble in-place (⏳ -> ✓✓) with ZERO jump!
+        const tmpNode = th ? th.querySelector(`[data-ssac-tmp="${tmpId}"]`) : null;
+        if (tmpNode) {
+          tmpNode.outerHTML = ssacFormatMessageHtml(finalObj);
           bindChatProductCardEvents();
-          th.scrollTop = th.scrollHeight;
         }
+      } else {
+        throw new Error((res && res.message) || 'মেসেজ পাঠানো যায়নি');
       }
     } catch (e) {
+      const tmpNode = th ? th.querySelector(`[data-ssac-tmp="${tmpId}"]`) : null;
+      if (tmpNode) tmpNode.remove();
+      if (inp && text) inp.value = text;
       toast(e.message || 'রিপ্লাই পাঠানো যায়নি');
     } finally {
       state.chatSending = false;
@@ -2519,19 +2850,22 @@
 
   function startChatPolling() {
     clearInterval(chatPollTimer);
+    let tick = 0;
     chatPollTimer = setInterval(() => {
       if (document.hidden || !state.session || state.licenseLocked || !state.chatKey) return;
+      tick += 1;
       if (state.nav === 'chat') {
         if (state.chatActiveSession) {
+          // Ultra-responsive 1.8s incremental sync while chatting live (ZERO screen refresh!)
           ssacPollMessages(true);
-        } else if (!state.chatShowSettings) {
+        } else if (!state.chatShowSettings && tick % 2 === 0) {
           ssacLoadSessions(true);
         }
-      } else {
-        // Gentle silent background check on other tabs so loud chat/live-help alarm fires instantly!
+      } else if (tick % 3 === 0) {
+        // Gentle silent background check on other tabs (~5.4s)
         ssacLoadSessions(true);
       }
-    }, 5000);
+    }, 1800);
   }
 
   function renderChatSessionItemsHtml() {
@@ -2550,18 +2884,23 @@
       const initial = name.trim().charAt(0).toUpperCase() || 'C';
       const unread = Number(s.unread_admin || 0);
       const isHuman = s.mode === 'human';
-      return `<div class="ssac-session-card ${unread > 0 ? 'has-unread' : ''}" data-ssac-open="${s.id}">
+      const isChk = !!(state.chatSelectedIds && state.chatSelectedIds[s.id]);
+      return `<div class="ssac-session-card ${unread > 0 ? 'has-unread' : ''} ${isChk ? 'is-checked' : ''}" data-ssac-open="${s.id}">
+        <input type="checkbox" class="ssac-s-chk" data-ssac-chk="${s.id}" ${isChk ? 'checked' : ''}>
         <div class="ssac-av">${esc(initial)}${s.online ? '<span class="ssac-online-dot"></span>' : ''}</div>
         <div class="ssac-sbody">
           <div class="ssac-srow1">
             <span class="ssac-sname">${esc(name)}</span>
             <span class="ssac-stime">${esc(s.time_ago || '')}</span>
           </div>
+          ${s.last_product_title ? `<div class="ssac-sprod">${s.last_product_image ? `<img src="${esc(s.last_product_image)}" alt="">` : '🛍️'}<span>${esc(s.last_product_title)}</span></div>` : ''}
           <div class="ssac-sprev">${s.visitor_phone ? `📞 ${esc(s.visitor_phone)} · ` : ''}${esc(s.preview || 'কোনো মেসেজ নেই')}</div>
           <div class="ssac-stags">
             <span class="ssac-tag ${isHuman ? 'human' : 'ai'}">${isHuman ? '👤 লাইভ' : '🤖 AI'}</span>
+            ${s.visitor_device ? `<span class="ssac-tag dev">${esc(s.visitor_device)}</span>` : ''}
             ${s.needs_human ? `<span class="ssac-tag help">🆘 সাহায্য</span>` : ''}
-            ${s.order_id ? `<span class="ssac-tag order" data-ssac-order="${s.order_id}">🛒 অর্ডার #${s.order_id}</span>` : ''}
+            ${s.order_id ? `<span class="ssac-tag order" data-ssac-order="${s.order_id}">🛒 #${s.order_id}</span>` : ''}
+            ${s.visitor_note ? `<span class="ssac-tag note">📝 ${esc(s.visitor_note)}</span>` : ''}
             ${unread > 0 ? `<span class="ssac-tag unread">${unread}</span>` : ''}
           </div>
         </div>
@@ -2699,21 +3038,26 @@
       </div>`;
     }
 
-    // 3. UNLOCKED FULL-SCREEN CONVERSATION THREAD
+    // 3. UNLOCKED FULL-SCREEN CONVERSATION THREAD (WP Admin Inbox v3.1 Parity + 0-Refresh Dynamic)
     if (state.chatActiveSession) {
       const s = state.chatActiveSession;
       const isAi = s.mode !== 'human';
       const cleanPhone = String(s.visitor_phone || '').replace(/[^0-9+]/g, '');
       const waPhone = cleanPhone.startsWith('0') ? ('88' + cleanPhone) : cleanPhone.replace(/^\+/, '');
+      const devLine = [s.visitor_device || '', (s.visit_count > 1 ? `${s.visit_count} বার ভিজিট` : ''), (s.visitor_ip ? `IP: ${s.visitor_ip}` : '')].filter(Boolean).join(' · ');
       return `<div class="ssac-chat-screen">
         <div class="ssac-chat-top">
           <div class="ssac-chat-top-l">
             <button class="ssac-back-btn" id="btn-ssac-back">←</button>
             <div style="min-width:0;flex:1;">
-              <div class="ssac-chat-user">${esc(s.visitor_name || `ভিজিটর #${s.id}`)}</div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <div class="ssac-chat-user" id="ssac-hdr-name">${esc(s.visitor_name || `ভিজিটর #${s.id}`)}</div>
+                <button type="button" class="ssac-mini-edit" id="btn-ssac-edit-vis" title="নাম ও নোট এডিট">✏️</button>
+              </div>
               <div class="ssac-chat-meta">
                 ${cleanPhone ? `<a href="tel:${esc(cleanPhone)}">📞 ${esc(cleanPhone)}</a>` : `<span>সেশন #${s.id}</span>`}
                 ${waPhone ? `<a href="https://wa.me/${esc(waPhone)}">💬 WA</a>` : ''}
+                ${devLine ? `<span style="font-size:10.5px;">${esc(devLine)}</span>` : ''}
               </div>
             </div>
           </div>
@@ -2725,10 +3069,13 @@
         </div>
 
         <div class="ssac-chat-subbar">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            ${s.order_id ? `<span class="ssac-tag order" data-ssac-order="${s.order_id}">🛒 অর্ডার #${s.order_id} দেখুন</span>` : `<span style="color:var(--muted);">👤 রিপ্লাই নাম: <strong>${esc(ssacAdminName())}</strong></span>`}
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;flex:1;">
+            ${s.order_id ? `<span class="ssac-tag order" data-ssac-order="${s.order_id}">🛒 অর্ডার #${s.order_id}</span>` : ''}
+            ${s.last_product_title ? `<span class="ssac-tag prod" data-ssac-open-url="${esc(s.last_product_url || s.last_page_url || '')}">🛍️ ${esc(s.last_product_title)}</span>` : ''}
+            <span class="ssac-tag note" id="ssac-hdr-note" style="display:${s.visitor_note ? 'inline-block' : 'none'};">📝 ${esc(s.visitor_note || '')}</span>
+            ${(!s.order_id && !s.last_product_title && !s.visitor_note) ? `<span style="color:var(--muted);">👤 ${esc(ssacAdminName())}</span>` : ''}
           </div>
-          <button class="btn-send-sm soft" id="btn-ssac-del-sess" style="color:#dc2626;padding:4px 9px;font-size:11px;">🗑️ ডিলিট</button>
+          <button class="btn-send-sm soft" id="btn-ssac-del-sess" style="color:#dc2626;padding:4px 9px;font-size:11px;flex-shrink:0;">🗑️ ডিলিট</button>
         </div>
 
         <div class="ssac-thread" id="ssac-thread">
@@ -2739,9 +3086,20 @@
 
         <div class="ssac-whisper-bar" id="ssac-whisper-bar" style="display:none;"></div>
 
+        <div class="ssac-img-prev-bar" id="ssac-img-prev-bar" style="display:none;">
+          <img id="ssac-img-prev-thumb" src="" alt="">
+          <div style="flex:1;min-width:0;">
+            <div id="ssac-img-prev-lbl" style="font-size:12px;font-weight:700;color:var(--text);">🖼️ ছবি প্রস্তুত</div>
+            <div style="font-size:10.5px;color:var(--muted);">ক্যাপশন লিখে পাঠান চাপুন</div>
+          </div>
+          <button type="button" class="btn-send-sm soft" id="btn-ssac-img-clear" style="padding:4px 9px;font-size:11px;">✕</button>
+        </div>
+
         <form class="ssac-composer" id="ssac-reply-form">
+          <input type="file" id="ssac-img-file" accept="image/*" style="display:none;">
+          <button type="button" class="ssac-whisper-btn" id="btn-ssac-attach" title="গ্যালারি থেকে ছবি বাছুন">📎</button>
           <button type="button" class="ssac-whisper-btn" id="btn-ssac-whisper" title="AI দিয়ে রেডি রিপ্লাই সাজেশন নিন">✨</button>
-          <input type="text" id="ssac-reply-input" placeholder="রিপ্লাই লিখুন (${esc(ssacAdminName())})..." autocomplete="off">
+          <input type="text" id="ssac-reply-input" placeholder="রিপ্লাই লিখুন বা ছবির লিংক পেস্ট করুন..." autocomplete="off">
           <button type="submit" class="ssac-send-btn" id="ssac-reply-send" ${state.chatSending ? 'disabled' : ''}>পাঠান</button>
         </form>
       </div>`;
@@ -2750,6 +3108,7 @@
     // 4. UNLOCKED LIVE CHAT INBOX
     const st = state.chatStats || {};
     const meta = state.chatMeta || {};
+    const selCount = Object.keys(state.chatSelectedIds || {}).filter(k => state.chatSelectedIds[k]).length;
     return `<div class="detail-view-anim">
       <div class="ssac-inbox-header">
         <div class="ssac-inbox-top">
@@ -2781,6 +3140,10 @@
           <button class="ssac-fbtn ${state.chatFilter === 'human' ? 'active' : ''}" id="ssac-fbtn-human" data-ssac-filter="human">🆘 সাহায্য (${st.needs_human || 0})</button>
           <button class="ssac-fbtn ${state.chatFilter === 'ordered' ? 'active' : ''}" id="ssac-fbtn-ordered" data-ssac-filter="ordered">🛒 অর্ডার (${st.total_orders || 0})</button>
         </div>
+        <div class="ssac-bulk-row">
+          <label class="ssac-bulk-all"><input type="checkbox" id="ssac-select-all" ${(state.chatSessions || []).length > 0 && selCount === state.chatSessions.length ? 'checked' : ''}><span>সব সিলেক্ট</span></label>
+          <button type="button" class="ssac-bulk-del-btn" id="btn-ssac-bulk-del" style="display:${selCount > 0 ? 'inline-flex' : 'none'};">🗑️ মুছুন (${selCount})</button>
+        </div>
       </div>
 
       <div class="ssac-session-list" id="ssac-session-list-wrap">
@@ -2798,6 +3161,12 @@
         else window.open(u, '_blank');
       };
     });
+    ROOT.querySelectorAll('[data-ssac-zoom]').forEach(img => {
+      img.onclick = (e) => {
+        e.stopPropagation();
+        ssacOpenImageLightbox(img.dataset.ssacZoom || img.src);
+      };
+    });
     ROOT.querySelectorAll('[data-ssac-del-msg]').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -2807,6 +3176,18 @@
   }
 
   function bindChatSessionItemEvents() {
+    ROOT.querySelectorAll('[data-ssac-chk]').forEach(cb => {
+      cb.onclick = (e) => e.stopPropagation();
+      cb.onchange = (e) => {
+        e.stopPropagation();
+        const sid = Number(cb.dataset.ssacChk || 0);
+        if (cb.checked) state.chatSelectedIds[sid] = true;
+        else delete state.chatSelectedIds[sid];
+        const card = cb.closest('.ssac-session-card');
+        if (card) card.classList.toggle('is-checked', !!cb.checked);
+        ssacUpdateBulkBarDom();
+      };
+    });
     ROOT.querySelectorAll('[data-ssac-order]').forEach(b => {
       b.onclick = (e) => {
         e.stopPropagation();
@@ -2815,7 +3196,10 @@
       };
     });
     ROOT.querySelectorAll('[data-ssac-open]').forEach(c => {
-      c.onclick = () => ssacOpenSession(Number(c.dataset.ssacOpen));
+      c.onclick = (e) => {
+        if (e.target && e.target.closest('input[type="checkbox"]')) return;
+        ssacOpenSession(Number(c.dataset.ssacOpen));
+      };
     });
   }
 
@@ -2883,20 +3267,64 @@
     ROOT.querySelectorAll('[data-ssac-filter]').forEach(b => {
       b.onclick = () => {
         state.chatFilter = b.dataset.ssacFilter;
-        render();
-        ssacLoadSessions(false);
+        ROOT.querySelectorAll('[data-ssac-filter]').forEach(x => x.classList.toggle('active', x === b));
+        state.chatSessionsSig = '';
+        ssacLoadSessions(true);
       };
     });
+
+    if (g('ssac-select-all')) g('ssac-select-all').onchange = (e) => {
+      if (e.target.checked) {
+        (state.chatSessions || []).forEach(s => { state.chatSelectedIds[s.id] = true; });
+      } else {
+        state.chatSelectedIds = {};
+      }
+      ssacUpdateInboxDomInPlace();
+    };
+    if (g('btn-ssac-bulk-del')) g('btn-ssac-bulk-del').onclick = () => ssacBulkDeleteSelected();
 
     bindChatSessionItemEvents();
     bindChatProductCardEvents();
 
     if (g('btn-ssac-back')) g('btn-ssac-back').onclick = () => ssacCloseThread();
+    if (g('btn-ssac-edit-vis')) g('btn-ssac-edit-vis').onclick = () => ssacEditActiveVisitor();
     if (g('ssac-ai-toggle')) g('ssac-ai-toggle').onchange = (e) => ssacToggleMode(e.target.checked ? 'ai' : 'human');
     if (g('btn-ssac-del-sess')) g('btn-ssac-del-sess').onclick = () => {
       if (state.chatActiveSession) ssacDeleteSession(state.chatActiveSession.id);
     };
     if (g('btn-ssac-whisper')) g('btn-ssac-whisper').onclick = () => ssacLoadSuggestions();
+    if (g('btn-ssac-attach') && g('ssac-img-file')) {
+      g('btn-ssac-attach').onclick = () => { g('ssac-img-file').value = ''; g('ssac-img-file').click(); };
+      g('ssac-img-file').onchange = async () => {
+        const f = g('ssac-img-file').files && g('ssac-img-file').files[0];
+        if (!f) return;
+        try {
+          const out = await ssacCompressFileToBase64(f);
+          state.chatPendingImgBase64 = out.base64;
+          state.chatPendingImgMime = out.mime;
+          state.chatPendingImgName = out.name;
+          state.chatPendingImgUrl = '';
+          state.chatPendingImgPreview = out.dataUrl;
+          ssacShowPendingImage(out.dataUrl, '🖼️ গ্যালারি থেকে ছবি');
+        } catch (_) {
+          toast('ছবিটি পড়া যায়নি');
+        }
+      };
+    }
+    if (g('btn-ssac-img-clear')) g('btn-ssac-img-clear').onclick = () => ssacClearPendingImage();
+    if (g('ssac-reply-input')) {
+      g('ssac-reply-input').addEventListener('paste', (ev) => {
+        if (!ev.clipboardData) return;
+        const txt = (ev.clipboardData.getData('text/plain') || '').trim();
+        if (/^https?:\/\/\S+\.(?:jpg|jpeg|png|webp|gif)(?:\?\S*)?$/i.test(txt)) {
+          ev.preventDefault();
+          state.chatPendingImgBase64 = '';
+          state.chatPendingImgUrl = txt;
+          state.chatPendingImgPreview = txt;
+          ssacShowPendingImage(txt, '🌐 অনলাইন ছবির লিংক');
+        }
+      });
+    }
     if (g('ssac-reply-form')) g('ssac-reply-form').onsubmit = (e) => {
       e.preventDefault();
       ssacSendReply(g('ssac-reply-input')?.value || '');
